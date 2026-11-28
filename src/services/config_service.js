@@ -128,12 +128,12 @@ async function configureHubDefaults(defaultValues, module) {
         if (!defaultValues["HUB_NETWORK"]) {
             const deploymentNetwork = await networks.resolveDeploymentHubNetwork(); if (deploymentNetwork) defaultValues["HUB_NETWORK"] = deploymentNetwork
         }
-        if (!defaultValues["BTC_INDEXER_API_URL"] && defaultValues["HUB_NETWORK"]) {
+        if (!defaultValues["BTC_INDEXER_API_URL"] && !defaultValues["BTC_INDEXER_URL"] && defaultValues["HUB_NETWORK"]) {
             const btcNetwork = String(defaultValues["HUB_NETWORK"]).toLowerCase()
             if (await networks.hasBitcoinIndexer(btcNetwork)) {
                 defaultValues["BTC_INDEXER_API_URL"] = "http://" + getDockerContainerImageName(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, btcNetwork) + ":3004"
             } else {
-                networks.warnHubConfigOnce("BTC_INDEXER_MISSING", "WARNING: this hub has no BTC indexer (BTC_INDEXER_API_URL is not set in the host env and this deployment runs no bitcoin " + btcNetwork + " stack), so it cannot read capability snapshots: every on-chain PRICE batch its indexer parses is recorded invalid for insufficient signer stake. Install a bitcoin " + btcNetwork + " stack, or set BTC_INDEXER_API_URL to a reachable BTC indexer.")
+                networks.warnHubConfigOnce("BTC_INDEXER_MISSING", "WARNING: this hub has no BTC indexer (neither BTC_INDEXER_API_URL nor BTC_INDEXER_URL is set in the host env and this deployment runs no bitcoin " + btcNetwork + " stack), so it cannot read capability snapshots: every on-chain PRICE batch its indexer parses is recorded invalid for insufficient signer stake. Install a bitcoin " + btcNetwork + " stack, or set BTC_INDEXER_API_URL or BTC_INDEXER_URL to a reachable BTC indexer.")
             }
         }
         networks.configureHubValidator(defaultValues)

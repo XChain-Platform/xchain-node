@@ -66,7 +66,7 @@ function migrationMode(raw) {
         if (trimmed === '' || trimmed.startsWith('--')) { prologue.push(line); continue }
         break
     }
-    const modes = prologue.flatMap(line => { const header = /^\s*--\s*xchain:migration\b(.*)$/i.exec(line); return header ? [...header[1].matchAll(/\bmode\s*=\s*([A-Za-z]+)\b/gi)].map(token => token[1].toLowerCase()) : [] })
+    const modes = prologue.flatMap(line => { const header = /^\s*--\s*xchain:migration\b(.*)$/i.exec(line); return header ? [...header[1].matchAll(/\bmode\s*=\s*(\S+)/gi)].map(token => token[1].toLowerCase()) : [] })
     return modes.length > 0 && modes.every(mode => mode === 'auto') ? 'auto' : 'manual'
 }
 

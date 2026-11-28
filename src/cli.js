@@ -102,9 +102,6 @@ const HUB_TARGETING_COMMANDS = ['install', 'update', 'recreate', 'restart', 'sta
 // working). Targeting is delegated to resolveArgs, the same classifier the
 // actions use, so the two cannot disagree about which positional is the service.
 function commandRepairsHub(commandName, actionCommand) {
-    // `autoheal` exists to restart containers that are unhealthy, the hub
-    // included, and takes no service argument to read.
-    if (commandName === 'autoheal') return true
     if (!HUB_TARGETING_COMMANDS.includes(commandName)) return false
 
     let resolved

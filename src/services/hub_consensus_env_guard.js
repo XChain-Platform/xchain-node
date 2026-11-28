@@ -35,13 +35,11 @@
  * ANCHOR_CHECKPOINT_EVERY_N, ANCHOR_ELECTION_TOLERANCE_BLOCKS), the attestation timing seams
  * (ATTEST_RESPONSE_FORWARD_S_OVERRIDE, ATTEST_BATCH_WINDOW_S_OVERRIDE), the
  * unverified-pair co-sign hatch (ORACLE_ALLOW_UNVERIFIED_PAIRS), the
- * snapshot seams (XDEX_SEED_LOCAL_VALIDATOR, XDEX_SNAPSHOT_BLOCK) and the
- * XC_*_ACTIVATION and XC_*_TIME gate arms follow the same rule: the hub reads
- * them from the environment on regtest only.
- *
- * XCHAIN_CONFIRMATIONS_* is deliberately not guarded: a per-hub wait depth the
- * hub clamps up to the per-coin floor off regtest, so a drop can only return a
- * raised depth to that floor.
+ * snapshot seams (XDEX_SEED_LOCAL_VALIDATOR, XDEX_SNAPSHOT_BLOCK),
+ * XCHAIN_CONFIRMATIONS_*, and the XC_*_ACTIVATION and XC_*_TIME gate arms
+ * follow the same rule: the hub reads them from the environment on regtest.
+ * Confirmation depths are floored on mainnet/testnet only; standalone honors
+ * them but has no validator peers to diverge from, so only regtest is guarded.
  *
  * Listing them unconditionally would be worse than leaving them out: this guard
  * counts a DROP as drift, so a mainnet hub whose container still carries a
@@ -102,6 +100,11 @@ const CONSENSUS_ENV_GROUPS = [
         why: 'regtest single-fetcher co-sign escape hatch; a hub that loses it resumes withholding co-sign ' +
             'on pairs it cannot verify, so rounds containing a brand-new pair stop finalizing'
     },
+    { keys: ['XCHAIN_CONFIRMATIONS_BTC', 'XCHAIN_CONFIRMATIONS_LTC', 'XCHAIN_CONFIRMATIONS_DOGE'],
+        honoredOn: ['regtest'],
+        why: 'per-coin confirmation depth followers enforce; losing a regtest override reverts to deeper ' +
+            'defaults and declines venue peers\' shallower proposals'
+    },
     {
         keys: ['CHECKPOINT_INTERVAL_BLOCKS', 'ANCHOR_CHECKPOINT_EVERY_N', 'ANCHOR_ELECTION_TOLERANCE_BLOCKS'],
         honoredOn: ['regtest'],
@@ -161,7 +164,6 @@ const CONSENSUS_ENV_GROUPS = [
 ]
 
 const CONSENSUS_ENV_KEYS = CONSENSUS_ENV_GROUPS.flatMap(g => g.keys)
-
 // The key whose value decides which of the network-gated groups apply. Guarded
 // in its own right (the first group), so a deploy that would drop it is refused
 // on that ground before any of its gating consequences matter.

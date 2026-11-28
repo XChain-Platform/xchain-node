@@ -178,8 +178,8 @@ const HUB_PASSTHROUGH_VARS = [
 // Anchor every Nth checkpoint_seq on-chain (off-multiples stay in the free off-chain
 // mirror); decouples DOGE spend from checkpoint cadence.
 
-// Per-coin confirmation depth the hub waits for before proposing a source leg (coins/index.js resolveConfirmations):
-// a regtest venue pins 1; off regtest the hub clamps a lower value UP to the per-coin default.
+// Guard per-coin confirmation depth drops on regtest. Mainnet and testnet clamp lower values;
+// regtest and standalone honor them, but standalone has no validator peers to diverge from.
 
 // Reverse-proxy trust for the hub express API (rate-limiter IP keying). Default
 // loopback suits Apache on the same host; a proxy in front of the container sets this.
@@ -263,6 +263,12 @@ function configureHubBeforeKey(defaultValues, module) {
             } else if (defaultValues["DOGE_INDEXER_URL"] !== dogeApiUrl) {
                 logger.warn("DOGE_INDEXER_URL differs from DOGE_INDEXER_API_URL; the hub uses DOGE_INDEXER_URL")
             }
+        }
+        const btcApiUrl = defaultValues["BTC_INDEXER_API_URL"]
+        if (btcApiUrl && defaultValues["BTC_INDEXER_URL"] && defaultValues["BTC_INDEXER_URL"] !== btcApiUrl) {
+            warnHubConfigOnce("BTC_INDEXER_URL_MISMATCH", "BTC_INDEXER_API_URL differs from BTC_INDEXER_URL; " +
+                "capability and relay reads use BTC_INDEXER_API_URL while checkpoint and cross-chain reads use " +
+                "BTC_INDEXER_URL. Set the variables equal or set only one.")
         }
     }
 }

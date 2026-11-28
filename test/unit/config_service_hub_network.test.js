@@ -57,7 +57,7 @@ function stack(module, coin, network) {
     return { module, coin, network, container_id: 'container-id-fixture' }
 }
 
-const HUB_ENV_KEYS = ['HUB_NETWORK', 'BTC_INDEXER_API_URL', 'HUB_API_KEY', 'HUB_ALLOW_UNAUTHENTICATED']
+const HUB_ENV_KEYS = ['HUB_NETWORK', 'BTC_INDEXER_API_URL', 'BTC_INDEXER_URL', 'HUB_API_KEY', 'HUB_ALLOW_UNAUTHENTICATED']
 let savedEnv, savedArgv, registry
 
 function prepareHubConfig() {
@@ -222,46 +222,87 @@ describe('ConfigService hub network and BTC indexer composition', function () {
     })
 })
 
-describe('ConfigService hub network and BTC indexer composition', function () {
+function registerBtcIndexerAliasCases() {
+    it('accepts the supported BTC_INDEXER_URL alias without a false warning', async function () {
+        process.env.BTC_INDEXER_URL = 'remote-btc-source'
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['BTC_INDEXER_URL']).to.equal(process.env.BTC_INDEXER_URL)
+        expect(cfg['BTC_INDEXER_API_URL']).to.equal('')
+        expect(console.warn.getCalls().some(c => String(c.args[0]).includes('this hub has no BTC indexer'))).to.equal(false)
+    })
+
+    it('does not compose a second BTC source over the alias', async function () {
+        process.env.BTC_INDEXER_URL = 'remote-btc-source'
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['BTC_INDEXER_API_URL']).to.equal('')
+        expect(cfg['BTC_INDEXER_URL']).to.equal(process.env.BTC_INDEXER_URL)
+    })
+
+    it('warns once by variable name when explicit BTC sources differ', async function () {
+        process.env.BTC_INDEXER_API_URL = 'api-secret-value'
+        process.env.BTC_INDEXER_URL = 'url-secret-value'
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cs = makeConfigService()
+        for (let i = 0; i < 3; i++) await cs.getDefaultConfig(HUB_MODULE_NAME, null, null)
+        const warnings = console.warn.getCalls().map(c => String(c.args[0]))
+            .filter(w => w.includes('BTC_INDEXER_URL_MISMATCH') || w.includes('differs from BTC_INDEXER_URL'))
+        expect(warnings).to.have.length(1)
+        expect(warnings[0]).to.include('BTC_INDEXER_API_URL').and.include('BTC_INDEXER_URL')
+        expect(warnings[0]).not.to.include('api-secret-value').and.not.include('url-secret-value')
+    })
+}
+
+function registerBtcIndexerWarningCases() {
+    // The hub that cannot read a capability snapshot records every on-chain PRICE
+    // batch invalid, silently, for the life of the deployment. Saying so at deploy
+    // time is the only place an operator sees it before their mirror never fills.
+    it('warns, naming the consequence, when nothing can be composed', async function () {
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        await hubConfig()
+        const warnings = console.warn.getCalls().map(c => String(c.args[0]))
+        expect(warnings.some(w => w.includes('BTC_INDEXER_API_URL')
+            && w.includes('insufficient signer stake'))).to.equal(true)
+    })
+
+    // One command composes the hub config many times (measured: 21 on one install),
+    // and a warning printed twenty-one times is a warning nobody reads.
+    it('says it once however often the config is composed', async function () {
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cs = makeConfigService()
+        for (let i = 0; i < 5; i++) await cs.getDefaultConfig(HUB_MODULE_NAME, null, null)
+        const warnings = console.warn.getCalls()
+            .map(c => String(c.args[0]))
+            .filter(w => w.includes('this hub has no BTC indexer'))
+        expect(warnings.length).to.equal(1)
+    })
+}
+
+function registerBtcIndexerSourceCases() {
+    it('never overrides the operator host env', async function () {
+        process.env.BTC_INDEXER_API_URL = 'http://btc-indexer.fixture.invalid:3004'
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['BTC_INDEXER_API_URL']).to.equal('http://btc-indexer.fixture.invalid:3004')
+    })
+
+    registerBtcIndexerAliasCases()
+    registerBtcIndexerWarningCases()
+}
+
+function registerBtcIndexerSourceSuite() {
     beforeEach(prepareHubConfig)
     afterEach(cleanHubConfig)
+    describe('BTC_INDEXER_API_URL', registerBtcIndexerSourceCases)
+}
 
-    describe('BTC_INDEXER_API_URL', function () {
-
-        it('never overrides the operator host env', async function () {
-            process.env.BTC_INDEXER_API_URL = 'http://btc-indexer.fixture.invalid:3004'
-            registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.TESTNET)])
-            runningCommand('install', 'dogecoin', 'testnet')
-            const cfg = await hubConfig()
-            expect(cfg['BTC_INDEXER_API_URL']).to.equal('http://btc-indexer.fixture.invalid:3004')
-        })
-
-        // The hub that cannot read a capability snapshot records every on-chain PRICE
-        // batch invalid, silently, for the life of the deployment. Saying so at deploy
-        // time is the only place an operator sees it before their mirror never fills.
-        it('warns, naming the consequence, when nothing can be composed', async function () {
-            registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
-            runningCommand('install', 'dogecoin', 'testnet')
-            await hubConfig()
-            const warnings = console.warn.getCalls().map(c => String(c.args[0]))
-            expect(warnings.some(w => w.includes('BTC_INDEXER_API_URL')
-                && w.includes('insufficient signer stake'))).to.equal(true)
-        })
-
-        // One command composes the hub config many times (measured: 21 on one install),
-        // and a warning printed twenty-one times is a warning nobody reads.
-        it('says it once however often the config is composed', async function () {
-            registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
-            runningCommand('install', 'dogecoin', 'testnet')
-            const cs = makeConfigService()
-            for (let i = 0; i < 5; i++) await cs.getDefaultConfig(HUB_MODULE_NAME, null, null)
-            const warnings = console.warn.getCalls()
-                .map(c => String(c.args[0]))
-                .filter(w => w.includes('this hub has no BTC indexer'))
-            expect(warnings.length).to.equal(1)
-        })
-    })
-})
+describe('ConfigService hub network and BTC indexer composition', registerBtcIndexerSourceSuite)
 
 // A validator host declares the network `validator init` recorded, and the host env's value
 // still wins. The stub reproduces getValidatorEnv's own rule for that, so the composed
