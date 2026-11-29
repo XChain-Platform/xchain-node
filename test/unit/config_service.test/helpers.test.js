@@ -15,7 +15,29 @@ const { configStub } = require('../../helpers/config_stub');
 const { expect } = require('chai')
 const proxyquire = require('proxyquire').noCallThru()
 const path       = require('path')
+const fs         = require('fs')
 const { Readable } = require('stream')
+
+describe('config sidecar comments', function () {
+    it('limits non-license comment blocks to three lines', function () {
+        const source = fs.readFileSync(path.resolve(__dirname, '../../../src/services/config_service/sidecars.js'), 'utf8')
+        const lines = source.split(/\r?\n/)
+        const overlong = []
+        for (let i = 0; i < lines.length; i++) {
+            const start = i
+            if (lines[i].trimStart().startsWith('//')) {
+                while (i + 1 < lines.length && lines[i + 1].trimStart().startsWith('//')) i++
+            } else if (lines[i].trimStart().startsWith('/*')) {
+                while (i + 1 < lines.length && !lines[i].includes('*/')) i++
+                if (lines.slice(start, i + 1).join('\n').includes('SPDX-License-Identifier')) continue
+            } else {
+                continue
+            }
+            if (i - start + 1 > 3) overlong.push(`${start + 1}-${i + 1}`)
+        }
+        expect(overlong).to.deep.equal([])
+    })
+})
 
 const {
     NODE_PREFIX, SEP, DB_SEP,
