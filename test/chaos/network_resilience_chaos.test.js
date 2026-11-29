@@ -136,7 +136,7 @@ describe('Chaos: Network Resilience (Hub/Explorer)', function () {
 
         it('updateConfig returns true on successful response', async function () {
             const axiosStub = {
-                post: sinon.stub().resolves({ data: { result: true } })
+                post: sinon.stub().resolves({ data: { result: { status: 'success' } } })
             }
             const HubConnector = loadHubConnector(axiosStub)
             const hub = new HubConnector('127.0.0.1', 10000)
@@ -147,7 +147,7 @@ describe('Chaos: Network Resilience (Hub/Explorer)', function () {
 
         it('updateConfig sends correct JSON-RPC payload', async function () {
             const axiosStub = {
-                post: sinon.stub().resolves({ data: { result: true } })
+                post: sinon.stub().resolves({ data: { result: { status: 'success' } } })
             }
             const HubConnector = loadHubConnector(axiosStub)
             const hub = new HubConnector('127.0.0.1', 10000)

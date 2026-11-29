@@ -41,9 +41,8 @@ const { getLogger } = require('../observability/logger');
 const logger = getLogger();
 
 // Escape hatch for the operator who knows the lagging container is about to be
-// recreated anyway (the `recreate` remediation itself does not need it, because
-// it rebuilds EVERY named container before provisioning runs; a single-module
-// `update` converges only its own container and is refused up front instead).
+// recreated anyway. Recreate checks the full selection before replacing anything,
+// excluding only containers it will rebuild; update checks its one target up front.
 const DRIFT_OVERRIDE_ENV = 'XCHAIN_NODE_ALLOW_DB_CREDENTIAL_DRIFT'
 
 // Tags the refusal so callers can tell it apart from a docker/network failure.

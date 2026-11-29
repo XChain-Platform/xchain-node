@@ -92,6 +92,8 @@ function makeStubs() {
         cloneGit: sinon.stub().resolves(true),
         getModuleBranch: sinon.stub().resolves('master'),
         buildAndUp: sinon.stub().resolves('b'.repeat(64)),
+        assertDatabaseParametersPreflight: sinon.stub().resolves(),
+        assertHubDatabaseParametersPreflight: sinon.stub().resolves(),
         setDatabaseParameters: sinon.stub().resolves(true),
         setHubDatabaseParameters: sinon.stub().resolves(true),
         installModule: sinon.stub().resolves('new-container-id'),
@@ -172,6 +174,8 @@ function loadOperations(stubs, constantsOverrides = null) {
             manualHubCrossChainPurgeStatements: stubs.manualHubCrossChainPurgeStatements,
             getDatabaseContainerId: stubs.getDatabaseContainerId,
             pingExternalDatabase: stubs.pingExternalDatabase,
+            assertDatabaseParametersPreflight: stubs.assertDatabaseParametersPreflight,
+            assertHubDatabaseParametersPreflight: stubs.assertHubDatabaseParametersPreflight,
             setDatabaseParameters: stubs.setDatabaseParameters,
             setHubDatabaseParameters: stubs.setHubDatabaseParameters
         },

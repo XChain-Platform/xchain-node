@@ -65,7 +65,7 @@ const { getExternalDbConfig, pingExternalDatabase, configureDependencies: config
 const { askMariadbRootPassword, executeDockerMariaDbCommand, executeDockerMariaDbCommandAs, executeNativeMariaDbCommand, configureDependencies: configureMariadbExec } = require('./database_service/mariadb_exec')
 const { configureDependencies: configurePersistedDatadir } = require('./database_service/persisted_datadir')
 const { addUserPasswordToDatabase, configureDependencies: configureUserProvisioning } = require('./database_service/user_provisioning')
-const { setDatabaseParameters, setHubDatabaseParameters, configureDependencies: configureDbParameters } = require('./database_service/db_parameters')
+const { assertDatabaseParametersPreflight, assertHubDatabaseParametersPreflight, setDatabaseParameters, setHubDatabaseParameters, configureDependencies: configureDbParameters } = require('./database_service/db_parameters')
 const { resetDatabases, clearHubPriceIngestWatermark, resolveResetTargets, configureDependencies: configureResetDatabases } = require('./database_service/reset_databases')
 const { configureDependencies: configureServiceDbLogins } = require('./database_service/service_db_logins')
 const { resolveNamedDatabaseTarget, configureDependencies: configureNamedDbTarget } = require('./database_service/named_db_target')
@@ -128,6 +128,8 @@ module.exports = {
     getExternalDbConfig,
     pingExternalDatabase,
     addUserPasswordToDatabase,
+    assertDatabaseParametersPreflight,
+    assertHubDatabaseParametersPreflight,
     setDatabaseParameters,
     setHubDatabaseParameters,
     buildDatabaseModule,

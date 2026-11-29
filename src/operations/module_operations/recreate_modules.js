@@ -39,8 +39,32 @@ function configure(dependencies) {
 async function recreateModules(servicesList) {
     const { buildAndUp } = moduleService
     const outcome = { recreated: [], skipped: [] }, failures = []
+    const targets = await collectRecreationTargets(servicesList, outcome)
+    await preflightRecreation(targets)
     let touchedDbModule = false
     let touchedHubModule = false
+    for (const { module: nextModule, coin: nextCoin, network: nextNetwork, containerId } of targets) {
+        try {
+            await buildAndUp(nextModule, nextCoin, nextNetwork, containerId, false, null,
+                { reuseImage: true, deferStatusPush: true })
+        } catch (err) {
+            // Continue the sweep and report all failures together.
+            const why = (err && err.message) ? err.message : String(err)
+            console.error(`recreate: ${nextModule} (${nextCoin} ${nextNetwork}) FAILED: ${why}`)
+            failures.push({ module: nextModule, coin: nextCoin, network: nextNetwork, reason: why })
+            continue
+        }
+        outcome.recreated.push({ module: nextModule, coin: nextCoin, network: nextNetwork })
+        if (nextModule === XChainService.XCHAIN_DECODER || nextModule === XChainService.XCHAIN_INDEXER) {
+            touchedDbModule = true
+        }
+        if (nextModule === HUB_MODULE_NAME) touchedHubModule = true
+    }
+    return finalizeRecreation(outcome, failures, touchedDbModule, touchedHubModule)
+}
+
+async function collectRecreationTargets(servicesList, outcome) {
+    const targets = []
     for (const nextCoin in servicesList) {
         for (const nextNetwork in servicesList[nextCoin]) {
             for (const nextModule of servicesList[nextCoin][nextNetwork]) {
@@ -64,27 +88,27 @@ async function recreateModules(servicesList) {
                         continue
                     }
                 }
-                try {
-                    await buildAndUp(nextModule, nextCoin, nextNetwork, moduleContainerId, false, null,
-                        { reuseImage: true, deferStatusPush: true })
-                } catch (err) {
-                    // Continue the sweep and report all failures together.
-                    const why = (err && err.message) ? err.message : String(err)
-                    console.error(`recreate: ${nextModule} (${nextCoin} ${nextNetwork}) FAILED: ${why}`)
-                    failures.push({ module: nextModule, coin: nextCoin, network: nextNetwork, reason: why })
-                    continue
-                }
-                outcome.recreated.push({ module: nextModule, coin: nextCoin, network: nextNetwork })
-                if (nextModule === XChainService.XCHAIN_DECODER || nextModule === XChainService.XCHAIN_INDEXER) {
-                    touchedDbModule = true
-                }
-                if (nextModule === HUB_MODULE_NAME) {
-                    touchedHubModule = true
-                }
+                targets.push({ module: nextModule, coin: nextCoin, network: nextNetwork, containerId: moduleContainerId })
             }
         }
     }
-    return finalizeRecreation(outcome, failures, touchedDbModule, touchedHubModule)
+    return targets
+}
+
+async function preflightRecreation(targets) {
+    const selection = {}
+    let touchesHub = false
+    for (const target of targets) {
+        if (target.module === HUB_MODULE_NAME) touchesHub = true
+        if (target.module !== XChainService.XCHAIN_DECODER && target.module !== XChainService.XCHAIN_INDEXER) continue
+        selection[target.coin] ||= {}
+        selection[target.coin][target.network] ||= []
+        selection[target.coin][target.network].push(target.module)
+    }
+    if (Object.keys(selection).length) {
+        await databaseService.assertDatabaseParametersPreflight(selection)
+    }
+    if (touchesHub) await databaseService.assertHubDatabaseParametersPreflight()
 }
 
 async function finalizeRecreation(outcome, failures, touchedDbModule, touchedHubModule) {

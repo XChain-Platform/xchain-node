@@ -36,7 +36,7 @@ async function pushWithContainerEnv(fixture, containerEnv, networks = { bitcoin:
         'litecoin': { [networks.litecoin]: { 'xchain-indexer': { container_id: ltcId, status: { State: { Status: 'running' } } } } }
     })
 
-    httpCapture.when('127.0.0.1:10000').returns({ data: { result: true } })
+    httpCapture.when('127.0.0.1:10000').returns({ data: { result: { status: 'success' } } })
 
     const HubService = proxyquire('../../../src/services/hub_service', {
         './hub_connector.js': proxyquire('../../../src/services/hub_connector', {

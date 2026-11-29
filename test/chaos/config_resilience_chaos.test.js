@@ -17,6 +17,10 @@ const { Readable } = require('stream')
 const path       = require('path')
 
 // Helpers
+function existingPathExceptReclaim(p) {
+    return !String(p).endsWith('.reclaim')
+}
+
 function makeConfigService(fsStub, readlineOverride) {
     const constants = require('../../src/config/index')
     const stubs = {
@@ -103,7 +107,7 @@ describe('Chaos: Config Resilience', function () {
 
         it('propagates stream error when config file cannot be read', async function () {
             const fsStub = {
-                existsSync: sinon.stub().returns(true),
+                existsSync: sinon.stub().callsFake(existingPathExceptReclaim),
                 createReadStream: sinon.stub().callsFake(() => {
                     const s = new Readable({ read() { this.destroy(new Error('EACCES: permission denied')) } })
                     return s

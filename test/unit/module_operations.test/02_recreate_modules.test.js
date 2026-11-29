@@ -54,9 +54,39 @@ describe('moduleOperations', function () {
             const stubs = makeStubs()
             const ops = loadOperations(stubs)
             await ops.recreateModules({ dogecoin: { regtest: ['xchain-decoder', 'xchain-indexer'] } })
+            expect(stubs.assertDatabaseParametersPreflight.calledOnceWithExactly({
+                dogecoin: { regtest: ['xchain-decoder', 'xchain-indexer'] }
+            })).to.be.true
+            expect(stubs.assertDatabaseParametersPreflight.calledBefore(stubs.buildAndUp.firstCall)).to.be.true
             expect(stubs.setDatabaseParameters.calledOnce).to.be.true
             expect(stubs.buildAndUp.calledTwice).to.be.true
             expect(stubs.buildAndUp.secondCall.calledBefore(stubs.setDatabaseParameters.firstCall)).to.be.true
+        })
+    })
+})
+
+describe('moduleOperations', function () {
+    let resolveInstallTargetStub, recordInstallTargetStub, resolveUpdateTargetStub
+    registerLifecycleHooks(stubs => {
+        ({ resolveInstallTargetStub, recordInstallTargetStub, resolveUpdateTargetStub } = stubs)
+    })
+
+    describe('recreateModules()', function () {
+
+        it('refuses credential drift before replacing a selected container', async function () {
+            const stubs = makeStubs()
+            const drift = new Error('credential drift')
+            drift.code = 'DB_CREDENTIAL_DRIFT'
+            stubs.assertDatabaseParametersPreflight.rejects(drift)
+            try {
+                await loadOperations(stubs).recreateModules({ dogecoin: { regtest: ['xchain-decoder'] } })
+                expect.fail('credential drift must refuse the recreate')
+            } catch (err) {
+                expect(err).to.equal(drift)
+            }
+            expect(stubs.buildAndUp.called).to.be.false
+            expect(stubs.setDatabaseParameters.called).to.be.false
+            expect(stubs.statusChanged.called).to.be.false
         })
 
         it('skips DB provisioning for a service that owns no DB account', async function () {
@@ -64,6 +94,7 @@ describe('moduleOperations', function () {
             const ops = loadOperations(stubs)
             await ops.recreateModules({ dogecoin: { regtest: ['xchain-encoder'] } })
             expect(stubs.buildAndUp.calledOnce).to.be.true
+            expect(stubs.assertDatabaseParametersPreflight.called).to.be.false
             expect(stubs.setDatabaseParameters.called).to.be.false
             expect(stubs.setHubDatabaseParameters.called).to.be.false
         })
@@ -86,11 +117,26 @@ describe('moduleOperations', function () {
             const ops = loadOperations(stubs)
             const result = await ops.recreateModules({ '': { '': ['xchain-hub'] } })
             expect(result.recreated).to.deep.equal([{ module: 'xchain-hub', coin: '', network: '' }])
+            expect(stubs.assertHubDatabaseParametersPreflight.calledOnce).to.be.true
+            expect(stubs.assertHubDatabaseParametersPreflight.calledBefore(stubs.buildAndUp)).to.be.true
             expect(stubs.setHubDatabaseParameters.calledOnce).to.be.true
             expect(stubs.buildAndUp.firstCall.calledBefore(stubs.setHubDatabaseParameters.firstCall)).to.be.true
             // The per-coin decoder/indexer provisioning is a different account set
             // and must not be dragged in by a hub-only recreate.
             expect(stubs.setDatabaseParameters.called).to.be.false
+        })
+
+        it('refuses shared credential drift before replacing the hub', async function () {
+            const stubs = makeStubs()
+            stubs.assertHubDatabaseParametersPreflight.rejects(new Error('shared credential drift'))
+            try {
+                await loadOperations(stubs).recreateModules({ '': { '': ['xchain-hub'] } })
+                expect.fail('shared credential drift must refuse the recreate')
+            } catch (err) {
+                expect(err.message).to.equal('shared credential drift')
+            }
+            expect(stubs.buildAndUp.called).to.be.false
+            expect(stubs.setHubDatabaseParameters.called).to.be.false
         })
 
         it('does not rotate the hub account when the hub was not recreated', async function () {

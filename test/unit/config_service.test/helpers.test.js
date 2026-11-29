@@ -63,9 +63,9 @@ function streamFromString(str) {
 function makeServiceWithConfig(configContent) {
     const fsStub = {
         createReadStream: sinon.stub().callsFake(() => streamFromString(configContent)),
-        existsSync: sinon.stub().returns(true),
-        // existsSync=true routes upsertSidecarValues into fs.readFileSync on the
-        // sidecar; return an empty sidecar so the merge starts from nothing.
+        // Route sidecars into readFileSync while modelling an absent reclaim marker.
+        existsSync: sinon.stub().callsFake(p => !String(p).endsWith('.reclaim')),
+        // Return an empty sidecar so the merge starts from nothing.
         readFileSync: sinon.stub().returns(''),
         appendFileSync: sinon.stub(),
         writeFileSync: sinon.stub(),

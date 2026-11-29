@@ -29,7 +29,7 @@ hubConfigSuite('hub update retry window', function (fixture) {
         httpCapture.when('127.0.0.1:10000').failsThenSucceeds(
             59,
             new Error('Connection refused'),
-            { data: { result: true } }
+            { data: { result: { status: 'success' } } }
         )
 
         const { HubService } = makeHubService()

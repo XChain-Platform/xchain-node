@@ -77,11 +77,13 @@ describe('HubConnector: a non-throwing failure still records why', () => {
 })
 
 describe('HubConnector: malformed success responses still record why', () => {
-    let srv
+    let srv, fallbackSrv
 
     afterEach(async () => {
         if (srv) await new Promise((r) => srv.close(r))
+        if (fallbackSrv) await new Promise((r) => fallbackSrv.close(r))
         srv = null
+        fallbackSrv = null
     })
 
     it('a 200 JSON-RPC error records the status and error detail', async () => {
@@ -111,6 +113,52 @@ describe('HubConnector: malformed success responses still record why', () => {
         expect(c.lastFailures.join('; ')).to.include('HTTP 200')
         expect(c.lastFailures.join('; ')).to.include('no JSON-RPC result')
         expect(c.lastFailures.join('; ')).not.to.include('proxy-only-marker')
+    })
+})
+
+describe('HubConnector: malformed success responses still record why', () => {
+    let srv, fallbackSrv
+
+    afterEach(async () => {
+        if (srv) await new Promise((r) => srv.close(r))
+        if (fallbackSrv) await new Promise((r) => fallbackSrv.close(r))
+        srv = null
+        fallbackSrv = null
+    })
+
+    it('a null result records its cause and status', async () => {
+        srv = await server((req, res) => {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }))
+        })
+        const c = new HubConnector('127.0.0.1', srv.address().port)
+
+        expect(await c.updateConfig({})).to.equal(false)
+        expect(c.lastFailures.join('; ')).to.include('HTTP 200')
+        expect(c.lastFailures.join('; ')).to.include('null JSON-RPC result')
+        expect(c.lastFailureStatuses).to.deep.equal([200])
+    })
+
+    it('falls back after a null result', async () => {
+        srv = await server((req, res) => res.end(JSON.stringify({ result: null })))
+        fallbackSrv = await server((req, res) => res.end(JSON.stringify({ result: { status: 'success' } })))
+        const urls = [srv, fallbackSrv].map(s => 'http://127.0.0.1:' + s.address().port)
+        const c = new HubConnector(urls)
+
+        expect(await c.updateConfig({})).to.equal(true)
+        expect(c.lastFailures.join('; ')).to.include('null JSON-RPC result')
+    })
+
+    it('a 503 null result records the malformed response', async () => {
+        srv = await server((req, res) => {
+            res.writeHead(503, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }))
+        })
+        const c = new HubConnector('127.0.0.1', srv.address().port)
+
+        expect(await c.updateConfig({})).to.equal(false)
+        expect(c.lastFailures.join('; ')).to.include('null JSON-RPC result')
+        expect(c.lastFailureStatuses).to.deep.equal([503])
     })
 })
 
@@ -155,6 +203,46 @@ describe('HubConnector: a hub answer carrying an error is not a delivered push',
         expect(await c.updateConfig({})).to.equal(true)
         expect(c.lastFailures).to.be.empty
         expect(c.lastFailureStatuses).to.be.empty
+    })
+})
+
+describe('HubConnector: a hub answer carrying an error is not a delivered push', () => {
+    let srv
+
+    afterEach(async () => {
+        if (srv) await new Promise((r) => srv.close(r))
+        srv = null
+    })
+
+    function answer(result) {
+        return server((req, res) => {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result }))
+        })
+    }
+
+    it('rejects malformed config acknowledgements', async () => {
+        for (const result of [false, {}, true, { status: 'degraded', db: false }]) {
+            srv = await answer(result)
+            const c = new HubConnector('127.0.0.1', srv.address().port)
+            expect(await c.updateConfig({})).to.equal(false)
+            expect(c.lastFailures.join('; ')).to.include('unexpected updateconfig result')
+            expect(c.lastFailureStatuses).to.deep.equal([null])
+            await new Promise((r) => srv.close(r))
+            srv = null
+        }
+    })
+
+    it('rejects a degraded 503 body as a config acknowledgement', async () => {
+        srv = await server((req, res) => {
+            res.writeHead(503, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ result: { status: 'degraded', db: false } }))
+        })
+        const c = new HubConnector('127.0.0.1', srv.address().port)
+
+        expect(await c.updateConfig({})).to.equal(false)
+        expect(c.lastFailures.join('; ')).to.include('unexpected updateconfig result')
+        expect(c.lastFailureStatuses).to.deep.equal([null])
     })
 })
 

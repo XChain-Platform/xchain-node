@@ -34,7 +34,7 @@ function makeServiceWithConfig(configContent) {
     const fsStub = {
         createReadStream: sinon.stub().callsFake(() => streamFromString(configContent)),
         readFileSync: sinon.stub().callsFake(() => configContent),
-        existsSync: sinon.stub().returns(true),
+        existsSync: sinon.stub().callsFake(p => !String(p).endsWith('.reclaim')),
         appendFileSync: sinon.stub(),
         writeFileSync: sinon.stub(),
         renameSync: sinon.stub(),

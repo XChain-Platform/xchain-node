@@ -297,7 +297,7 @@ class E2EEnv extends TestEnv {
 
         // HTTP: hub ping succeeds
         this.http.when(/127\.0\.0\.1/).returns({
-            data: { result: true }
+            data: { result: { status: 'success' } }
         })
     }
 

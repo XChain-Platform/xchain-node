@@ -32,7 +32,7 @@
  * the constants.js values (with a "set but IGNORED" warning) on mainnet,
  * testnet and standalone alike. The round-cadence pair (ORACLE_ROUND_INTERVAL,
  * ORACLE_SUBMISSION_WINDOW), checkpoint controls (CHECKPOINT_INTERVAL_BLOCKS,
- * ANCHOR_CHECKPOINT_EVERY_N, ANCHOR_ELECTION_TOLERANCE_BLOCKS), the attestation timing seams
+ * ANCHOR_CHECKPOINT_EVERY_N, ANCHOR_ELECTION_TOLERANCE_BLOCKS, CHECKPOINT_CONFIRMATIONS), the attestation timing seams
  * (ATTEST_RESPONSE_FORWARD_S_OVERRIDE, ATTEST_BATCH_WINDOW_S_OVERRIDE), the
  * unverified-pair co-sign hatch (ORACLE_ALLOW_UNVERIFIED_PAIRS), the
  * snapshot seams (XDEX_SEED_LOCAL_VALIDATOR, XDEX_SNAPSHOT_BLOCK),
@@ -106,10 +106,10 @@ const CONSENSUS_ENV_GROUPS = [
             'defaults and declines venue peers\' shallower proposals'
     },
     {
-        keys: ['CHECKPOINT_INTERVAL_BLOCKS', 'ANCHOR_CHECKPOINT_EVERY_N', 'ANCHOR_ELECTION_TOLERANCE_BLOCKS'],
+        keys: ['CHECKPOINT_INTERVAL_BLOCKS', 'ANCHOR_CHECKPOINT_EVERY_N', 'ANCHOR_ELECTION_TOLERANCE_BLOCKS', 'CHECKPOINT_CONFIRMATIONS'],
         honoredOn: ['regtest'],
-        why: 'state-checkpoint cadence and election tolerance, fleet-uniform and honored on regtest only; ' +
-            'losing an override makes the hub decline venue peers as off-cadence or not elected/unlocked'
+        why: 'state-checkpoint cadence, election tolerance and co-sign confirmation depth, honored on regtest only; ' +
+            'losing an override makes the hub decline venue peers as off-cadence, not elected/unlocked or shallow'
     },
     {
         keys: [...SHARED_REGTEST_GATE_ARMS, ...HUB_ONLY_REGTEST_GATE_ARMS],

@@ -183,7 +183,7 @@ describe('HubConnector', function () {
 
         it('returns true when response contains a result', async function () {
             const axiosStub = makeAxiosStub()
-            axiosStub.post.resolves({ data: { result: true } })
+            axiosStub.post.resolves({ data: { result: { status: 'success' } } })
             const HubConnector = loadConnector(axiosStub)
             const connector = new HubConnector('localhost', 10000)
             const result = await connector.updateConfig({ bitcoin: {} })
@@ -192,7 +192,7 @@ describe('HubConnector', function () {
 
         it('sends correct JSON-RPC payload with config in params', async function () {
             const axiosStub = makeAxiosStub()
-            axiosStub.post.resolves({ data: { result: true } })
+            axiosStub.post.resolves({ data: { result: { status: 'success' } } })
             const HubConnector = loadConnector(axiosStub)
             const connector = new HubConnector('localhost', 10000)
             const config = { bitcoin: { mainnet: { encoder: { host: 'enc-host' } } } }
