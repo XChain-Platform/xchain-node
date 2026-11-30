@@ -285,6 +285,41 @@ describe('BootstrapService', function () {
     beforeEach(saveRequireSignedBootstrapSetting)
     afterEach(restoreRequireSignedBootstrapSetting)
     describe('the coin node tip guard between download and restore', function () {
+        it('reports an out-of-IBD indexer restore as waiting for its decoder', async function () {
+            const stubs = makeStubs()
+            const finishDownload = stubDownloadedArchive(stubs)
+            stubVerifiedInner(stubs, { innerName: 'dump.sql.gz', checksumName: 'dump.sha256', manageExistsSync: false })
+            stubs.nodeTipGuard.assessNodeTipForRestore.resolves({
+                verdict: 'behind-wait', refuse: false, waitsOn: 'decoder',
+                detail: 'the indexer starts above the node and waits for its xchain-decoder'
+            })
+            stubs.databaseService.getDatabaseContainerId.resolves(FAKE_DB_CONTAINER)
+            stubs.db.getModuleContainer.resolves('svc-cid')
+            stubs.fs.promises.stat.resolves({ size: 512 })
+            const mysqlProc = makeSpawnProc()
+            stubs.spawn = sinon.stub().callsFake(() => {
+                setImmediate(() => { drainPassThrough(mysqlProc.stdin); mysqlProc.emit('close', 0) })
+                return mysqlProc
+            })
+            const bs = loadBootstrapService(stubs)
+            bs.resetBootstrapOutcomes()
+            const promise = bs.ensureBootstrapMariaDb(COIN, NETWORK, XChainService.XCHAIN_INDEXER)
+            setImmediate(finishDownload)
+            expect(await promise).to.be.true
+
+            const logs = captureLogs()
+            try { bs.reportBootstrapOutcomes() } finally { logs.restore() }
+            const summary = logs.lines.join('\n')
+            expect(summary).to.match(/xchain-indexer: restored, waiting for its xchain-decoder/)
+            expect(summary).to.not.match(/WAITING FOR NODE/)
+        })
+    })
+})
+
+describe('BootstrapService', function () {
+    beforeEach(saveRequireSignedBootstrapSetting)
+    afterEach(restoreRequireSignedBootstrapSetting)
+    describe('the coin node tip guard between download and restore', function () {
         it('the tracker path refuses the same way, before its volume is touched', async function () {
             const stubs = makeStubs()
             const finishDownload = stubDownloadedArchive(stubs)

@@ -65,15 +65,29 @@ DBS=()
 
 [ "${#DBS[@]}" -gt 0 ] || { echo "no XChain_* databases on $(hostname)"; exit 0; }
 
+PARTIAL=""
+cleanup_partial() {
+  if [ -n "$PARTIAL" ]; then
+    rm -f -- "$PARTIAL"
+  fi
+}
+trap cleanup_partial EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 for DB in "${DBS[@]}"; do
   OUT="$STAGE_DIR/${DB}.${STAMP}.sql.gz"
+  PARTIAL="$OUT.partial"
   echo "dumping $DB -> $OUT"
   # --single-transaction = consistent snapshot without locking.
-  db_dump "$DB" | gzip > "$OUT"
+  db_dump "$DB" | gzip > "$PARTIAL"
+  mv -f -- "$PARTIAL" "$OUT"
+  PARTIAL=""
 done
 
 # Ship to the backup box.
-rsync -a --mkpath "$STAGE_DIR"/ "$BACKUP_HOST:$BACKUP_PATH"/
+rsync -a --mkpath --exclude='*.partial' "$STAGE_DIR"/ "$BACKUP_HOST:$BACKUP_PATH"/
 
 # Retention: keep the newest $KEEP per DB, locally and remotely.
 for DB in "${DBS[@]}"; do

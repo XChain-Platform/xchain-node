@@ -69,6 +69,7 @@ function reportBootstrapOutcomes() {
     for (const o of bootstrapOutcomes) {
         const line = o.status === 'restored' ? 'restored'
             : o.status === 'restored-node-behind' ? `restored, WAITING FOR NODE: ${o.detail}`
+            : o.status === 'restored-decoder-behind' ? `restored, waiting for its xchain-decoder: ${o.detail}`
             : o.status === 'node-behind' ? `NOT restored, the coin node is behind the archive: ${o.detail}`
             : o.status === 'decoder-not-restored' ? `NOT restored, its xchain-decoder was not restored (${o.detail}); syncing from scratch`
             : o.status === 'none-published' ? 'none published, syncing from scratch'
@@ -130,7 +131,8 @@ async function verifyRefusedArchive(archivePath, target) {
 // as such, so the summary identifies the service's wait state.
 function recordRestoredOutcome(module, tip, archive, coin, network) {
     if (tip && tip.verdict === 'behind-wait') {
-        recordBootstrapOutcome(module, 'restored-node-behind', tip.detail, archive, coin, network)
+        const status = tip.waitsOn === 'decoder' ? 'restored-decoder-behind' : 'restored-node-behind'
+        recordBootstrapOutcome(module, status, tip.detail, archive, coin, network)
     } else {
         recordBootstrapOutcome(module, 'restored', null, archive, coin, network)
     }

@@ -49,6 +49,11 @@ function tableExistsSql(databaseLiteral, tableLiteral) {
     return tableCountSql(databaseLiteral) + ' AND TABLE_NAME = ' + tableLiteral
 }
 
+/** Build the exact table-existence query from unquoted database and table names. */
+function tableExistsForNamesSql(databaseName, tableName) {
+    return tableExistsSql(escapeSqlStringLiteral(databaseName), escapeSqlStringLiteral(tableName))
+}
+
 /** The same question asked of several tables at once; the answer is how many of them exist. */
 function tablesExistSql(databaseLiteral, tableNames) {
     return tableCountSql(databaseLiteral) + ' AND TABLE_NAME IN ('
@@ -97,6 +102,7 @@ module.exports = {
     schemaExistsSql,
     tableCountSql,
     tableExistsSql,
+    tableExistsForNamesSql,
     tablesExistSql,
     schemaSizeSql,
     createTimeSql,

@@ -32,14 +32,18 @@ const ENVIRONMENTS = {
     'rail-dogecoin-regtest-xchain-indexer-id': ['INDEXER_DB_NAME=Doge_Indexer']
 }
 
-function harness() {
+function harness(probe = null) {
     const rebuilt = [], events = [], logins = []
     const execFileAsync = sinon.stub().callsFake(async (command, args, options) => {
         if (args[0] === 'ps') return { stdout: CONTAINERS.map(value => JSON.stringify(value)).join('\n') }
         if (args[0] === 'inspect') return { stdout: JSON.stringify(ENVIRONMENTS[args[5]]) }
-        const [script, database, table] = [args[6], args[8], args[9]]
+        const [script, database, table, query] = [args[6], args[8], args[9], args[10]]
         logins.push({ argv: args.join(' '), password: options && options.env && options.env.MYSQL_PWD })
-        if (script.includes('mariadb-show')) return { stdout: `| ${table} |\n` }
+        if (query && query.includes('information_schema.TABLES')) {
+            const answer = probe ? probe({ script, database, table, query }) : undefined
+            if (answer !== undefined) return answer
+            return { stdout: '1\n' }
+        }
         rebuilt.push(database + '.' + table)
         return { stdout: '' }
     })
@@ -125,5 +129,23 @@ describe('CLI reset hub-checkpoints: federation peers and --with-capabilities @r
         }
         expect(exit.firstCall.args[0]).to.equal(1)
         expect(resetModules.called).to.equal(false)
+    })
+})
+
+describe('CLI reset hub-checkpoints: absent federation peer table @regression', function () {
+    it('refuses before any stop when a federation peer table is absent', async function () {
+        const probe = ({ script, database, table }) => database === 'Hub_B' && table === 'snapshot_checkpoints'
+            ? { stdout: script.includes('mariadb-show')
+                ? 'Database: Hub_B  Wildcard: snapshot_checkpoints\n| Tables |\n'
+                : '0\n' }
+            : undefined
+        const state = harness(probe)
+
+        let failure = null
+        try { await drive(state) } catch (err) { failure = err }
+        expect(failure && failure.message).to.equal(
+            'reset hub-checkpoints: Hub_B.snapshot_checkpoints does not exist')
+        expect(state.events).to.deep.equal([])
+        expect(state.rebuilt).to.deep.equal([])
     })
 })

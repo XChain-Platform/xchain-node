@@ -27,9 +27,8 @@
  * store and gives one of four verdicts:
  *
  *   ok             the node is at or past the archive; nothing to say
- *   behind-wait    the node is below the archive, in initial block download,
- *                  and the service waits that out: restore, and say what the
- *                  wait means
+ *   behind-wait    the node is below the archive and the service can safely wait
+ *                  for its node or decoder: restore, and name that dependency
  *   behind-refuse  the node is below the archive and the service would read
  *                  its lower tip as a reorg, either because its image does
  *                  not wait (older than that fix) or because the node is not
@@ -46,7 +45,7 @@
  * the fix publishes `node_catching_up` on its status surface (null when not
  * waiting), so its presence is the capability. When the surface cannot be read,
  * the target container's package.json version decides. Platform-stream releases from 0.16.0
- * through 0.x carry the wait; legacy 1.x releases predate it. The indexer always passes.
+ * through 0.x carry the wait; legacy 1.x releases predate it. The indexer always passes because it follows its decoder.
  *
  * Escape hatch: XCHAIN_NODE_SKIP_NODE_TIP_GUARD=1 (loudly warned), matching
  * the other XCHAIN_NODE_SKIP_* gates.
@@ -87,7 +86,6 @@ const PLATFORM_STREAM_BEFORE = [1, 0, 0]
 // container and restores right after, so the API may still be coming up.
 const STATUS_PROBE_ATTEMPTS = 3
 const STATUS_PROBE_DELAY_MS = 5000
-
 const VERDICT = Object.freeze({
     OK:            'ok',
     BEHIND_WAIT:   'behind-wait',
@@ -177,14 +175,16 @@ function evaluateNodeTipAgainstArchive({ archiveHeight, chainInfo, serviceWaits,
         }
     }
     // The decoder and tracker wait only while the node reports initial block
-    // download; the indexer follows the decoder, so the node's flag is not its concern.
+    // download. The indexer follows its decoder in either node state.
     if (ibd || module === XChainService.XCHAIN_INDEXER) {
-        const waitDetail = module === XChainService.XCHAIN_INDEXER
-            ? `its xchain-decoder waits until the node passes ${archiveHeight}, then the indexer follows it`
-            : `the ${module} waits until the node passes ${archiveHeight} and then continues`
-        return {
-            verdict: VERDICT.BEHIND_WAIT, archiveHeight, nodeHeight, gap, ibd,
-            detail: `${position}; ${waitDetail}, which \`xchain-node ps\` shows as WAITING FOR NODE`
+        const indexer = module === XChainService.XCHAIN_INDEXER
+        const waitsOn = indexer && !ibd ? 'decoder' : 'node'
+        const waitDetail = !indexer ? `the ${module} waits until the node passes ${archiveHeight} and then continues`
+            : ibd ? `its xchain-decoder waits out the node's initial block download, and the indexer waits for that decoder to pass ${archiveHeight}`
+                : `the node is not in initial block download, so its xchain-decoder does not wait for it; the indexer starts above the node and waits for that decoder to pass ${archiveHeight}`
+        const psDetail = waitsOn === 'node' ? ', which `xchain-node ps` shows as WAITING FOR NODE' : ''
+        return { verdict: VERDICT.BEHIND_WAIT, archiveHeight, nodeHeight, gap, ibd, waitsOn,
+            detail: `${position}; ${waitDetail}${psDetail}`
         }
     }
     return {
@@ -263,7 +263,7 @@ async function readServiceWaits({ coin, network, module }, archiveHeight, chainI
 // The whole assessment for one restore, never throwing: reads the archive
 // height, asks the node, asks the service, compares, prints the verdict
 // (all but a refusal, which the caller prints once the archive is verified).
-// Returns { verdict, refuse, detail, archiveHeight, nodeHeight, gap, ibd }.
+// Returns { verdict, refuse, detail, archiveHeight, nodeHeight, gap, ibd, waitsOn }.
 async function assessNodeTipForRestore({ coin, network, module, archivePath }, deps = {}) {
     if (guardSkipped()) {
         logger.info('WARNING: XCHAIN_NODE_SKIP_NODE_TIP_GUARD is set: the archive height is NOT compared with the coin node tip.')

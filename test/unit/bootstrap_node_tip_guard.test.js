@@ -264,6 +264,7 @@ describe('BootstrapNodeTipGuard', function () {
                 probeServiceCapability: probe, getContainerModuleVersion: version
             })
             expect(r.verdict).to.equal('behind-wait')
+            expect(r.waitsOn).to.equal('node')
             expect(probe.called).to.equal(false)
             expect(version.called).to.equal(false)
         })

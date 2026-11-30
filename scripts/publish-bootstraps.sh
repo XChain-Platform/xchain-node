@@ -42,6 +42,8 @@
 #   - Redirects the (large) work + output dirs onto a roomy volume via
 #     XCHAIN_NODE_DATA_DIR / XCHAIN_NODE_TMP_DIR - the defaults live under the
 #     repo on the small root fs and WILL fill it mid-create otherwise.
+#   - Pins the bootstrap output dir and accepts only an archive created by the
+#     current attempt before publishing it or clearing a republish marker.
 #   - Transfers each archive + its .sig to the sync host (scp, origin->sync).
 #   - Prunes old archives locally and on the sync host, keeping the newest $KEEP
 #     by filename plus the newest $KEEP that are servable (signed, safe-named,
@@ -426,11 +428,13 @@ for c in "${SELECTED[@]}"; do
   # CLI does not also wait and multiply the budget.
   lock_deadline=$(( $(date +%s) + LOCK_WAIT_MIN * 60 ))
   while : ; do
-    create_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    create_epoch="$(date -u +%s)"
+    create_at="$(date -u -d "@$create_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$create_epoch" +%Y-%m-%dT%H:%M:%SZ)"
     create_log="$(mktemp "$TMP_DIR/publish-create.XXXXXX")"
     create_rc=0
     XCHAIN_NODE_BOOTSTRAP_SIGNING_KEY="$SIGNING_KEY" \
     XCHAIN_NODE_DATA_DIR="$STAGE_DIR" \
+    XCHAIN_NODE_BOOTSTRAP_DIR="$STAGE_DIR" \
     XCHAIN_NODE_TMP_DIR="$TMP_DIR" \
     XCHAIN_NODE_MUTATING_LOCK_WAIT_MS=0 \
     "$XCHAIN_NODE_BIN" bootstrap create "$svc" "$coin" "$net" >"$create_log" 2>&1 || create_rc=$?
@@ -468,10 +472,23 @@ for c in "${SELECTED[@]}"; do
     fi
     rm -f "$create_log"; fail=1; continue
   fi
+  archive="$(sed -n 's/^.*Bootstrap created: //p' "$create_log" | tail -n 1)"
   rm -f "$create_log"
 
-  archive="$(ls -t "$out_dir"/*.tar.gz 2>/dev/null | head -1 || true)"
+  [ -n "$archive" ] || archive="$(ls -t "$out_dir"/*.tar.gz 2>/dev/null | head -1 || true)"
   [ -n "$archive" ] || { log "  no archive produced in $out_dir"; SUMMARY+=("$c: NO-ARCHIVE"); fail=1; continue; }
+  archive_real="$(realpath "$archive" 2>/dev/null || true)"
+  out_real="$(realpath "$out_dir" 2>/dev/null || true)"
+  archive_mtime=""
+  if [ -n "$archive_real" ] && [ -f "$archive_real" ]; then
+    archive_mtime="$(stat -c %Y "$archive_real" 2>/dev/null || stat -f %m "$archive_real" 2>/dev/null || true)"
+  fi
+  if [ -z "$archive_real" ] || [ "$(dirname "$archive_real")" != "$out_real" ] ||
+     [[ ! "$archive_mtime" =~ ^[0-9]+$ ]] || [ "$archive_mtime" -lt "$create_epoch" ]; then
+    log "  refusing archive not created by this attempt: $archive (mtime ${archive_mtime:-unavailable}, create time $create_at, expected directory $out_dir)"
+    SUMMARY+=("$c: STALE-ARCHIVE"); fail=1; continue
+  fi
+  archive="$archive_real"
   if [ ! -f "$archive.sig" ] && [ "$ALLOW_UNSIGNED" != 1 ]; then
     log "  archive is UNSIGNED ($archive) - not publishing"; SUMMARY+=("$c: UNSIGNED"); fail=1; continue
   fi
