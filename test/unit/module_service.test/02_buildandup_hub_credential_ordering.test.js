@@ -252,7 +252,7 @@ moduleSuite('buildAndUp() healthcheck args', function () {
             const args = getRunArgs()
             expect(args).to.include('--health-cmd')
             const cmdIdx = args.indexOf('--health-cmd')
-            expect(args[cmdIdx + 1]).to.include('/status')
+            expect(args[cmdIdx + 1]).to.include('/ready').and.not.include('/status')
             expect(args[cmdIdx + 1]).to.include('3004')
         })
 
