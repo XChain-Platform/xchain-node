@@ -18,7 +18,7 @@
 
 const {
     XChainService, HUB_MODULE_NAME, EXPLORER_MODULE_NAME, SYNC_MODULE_NAME,
-    DEPENDENCY_HEALTH_START_PERIOD
+    DEPENDENCY_HEALTH_START_PERIOD, HEALTH_START_PERIOD_ENV
 } = require('../../config')
 const { healthcheckCommand } = require('./healthcheck_command')
 
@@ -46,7 +46,7 @@ const SERVICE_HEALTHCHECK = {
 function resolveStartPeriod(module, fallback) {
     const key = 'XCHAIN_NODE_HEALTH_START_PERIOD_'
         + String(module).toUpperCase().replace(/[^A-Z0-9]+/g, '_')
-    const raw = (config.HEALTH_START_PERIOD_ENV || {})[key] || process.env[key]
+    const raw = (config.HEALTH_START_PERIOD_ENV || HEALTH_START_PERIOD_ENV)[key]
     if (!raw) return fallback
     const value = raw.trim()
     if (/^\d+(ms|s|m|h)$/.test(value)) return value
