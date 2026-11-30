@@ -19,8 +19,14 @@ const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 
-const { XChainService } = require('../../../../src/config')
-const { buildHealthcheckArgs } = require('../../../../src/services/module_service/indexer_healthcheck')
+const config = require('../../../../src/config')
+const logger = require('../../../../src/observability/logger').getLogger()
+const { XChainService } = config
+const {
+    configureDependencies,
+    resolveStartPeriod,
+    buildHealthcheckArgs
+} = require('../../../../src/services/module_service/indexer_healthcheck')
 
 function findIndexerRoot() {
     const roots = [
@@ -94,10 +100,24 @@ describe('indexer Docker healthcheck', function () {
     let fakeBin = null
 
     afterEach(async function () {
+        configureDependencies({ config, logger })
         if (server) await new Promise(resolve => server.close(resolve))
         if (fakeBin) fs.rmSync(fakeBin, { recursive: true, force: true })
         server = null
         fakeBin = null
+    })
+
+    it('falls back to the process environment when the config map is absent', function () {
+        const key = 'XCHAIN_NODE_HEALTH_START_PERIOD_XCHAIN_INDEXER'
+        const previous = process.env[key]
+        try {
+            process.env[key] = '17s'
+            configureDependencies({ config: {}, logger })
+            assert.equal(resolveStartPeriod(XChainService.XCHAIN_INDEXER, '60s'), '17s')
+        } finally {
+            if (previous === undefined) delete process.env[key]
+            else process.env[key] = previous
+        }
     })
 
     it('turns unhealthy within the real indexer readiness stall window when halted', async function () {
