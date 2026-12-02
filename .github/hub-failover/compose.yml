@@ -346,6 +346,7 @@ services:
       NETWORK: regtest
       HUB_API_HOST: hub-a
       HUB_PORT: 10000
+      HUB_API_KEY: ${HUB_API_KEY:-hub-failover-bulk}
       EXPLORER_API_PORT_HTTP: 8080
       EXPLORER_API_PORT_HTTPS: 8081
       ALLOW_NO_COLOCATED_HUB_DB: 1
