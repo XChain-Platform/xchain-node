@@ -166,6 +166,10 @@ function configureIndexerAfterHubKey(defaultValues, module, network) {
         defaultValues.HUB_DB_NAME         = defaultValues.INDEXER_DB_NAME
         defaultValues.HUB_DB_USER         = defaultValues.INDEXER_DB_USER
         defaultValues.HUB_DB_SYNC_ENABLED = "true"
+        const blockProcessTimeout = config.hostEnv().BLOCK_PROCESS_TIMEOUT
+        defaultValues.BLOCK_PROCESS_TIMEOUT = (blockProcessTimeout !== undefined && blockProcessTimeout !== "")
+            ? blockProcessTimeout
+            : "1800000"
         if (network === Network.REGTEST) {
             const hubSyncRegtestGraceVars = [
                 "HUB_SYNC_PRICE_GRACE_S", "HUB_SYNC_ORACLE_GRACE_S", "HUB_SYNC_ATTEST_RESPONSE_GRACE_S",
