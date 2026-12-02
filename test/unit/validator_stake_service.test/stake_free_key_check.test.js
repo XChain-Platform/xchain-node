@@ -49,12 +49,17 @@ describe('ValidatorStakeService free-key check', function () {
         expect(logged.join('\n')).to.include('releases a withdrawn key only from block 156000')
     })
 
-    it('refuses a withdrawn key on mainnet, where the gate is not armed', async function () {
+    // Mainnet arms stake_key_reuse_activation from genesis, so a withdrawn
+    // key that has cooled down is free again there, as on testnet past its gate.
+    it('stakes again on mainnet once the withdrawn key has cooled down, the gate being armed from genesis', async function () {
         const stakeRows = [row({ deactivation_block: '100' })]
         const { result, logged } = await run({}, { xchain: 25000, coin: '0.01', stakeRows, tip: 900000 },
             { network: 'mainnet', P2P_PORT: 10001 })
-        expect(result.existing).to.equal(stakeRows[0])
-        expect(logged.join('\n')).to.include('does not yet release a signing key')
+        expect(result.dryRun).to.be.true
+        expect(result.existing).to.equal(undefined)
+        const out = logged.join('\n')
+        expect(out).to.not.include('does not yet release a signing key')
+        expect(out).to.not.include('already carries')
     })
 
     it('prints the exact sum of the undeactivated rows, not one row and not a float', async function () {

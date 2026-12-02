@@ -237,6 +237,9 @@
     "test/unit/security/configuration/dependency_advisories.test.js": {
       "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 10.2.5": "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 11.0.9",
       "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 10.2.5": "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 11.0.9"
+    },
+    "test/unit/validator_stake_service.test/stake_free_key_check.test.js": {
+      "ValidatorStakeService free-key check refuses a withdrawn key on mainnet, where the gate is not armed": "ValidatorStakeService free-key check stakes again on mainnet once the withdrawn key has cooled down, the gate being armed from genesis"
     }
   }
 }
