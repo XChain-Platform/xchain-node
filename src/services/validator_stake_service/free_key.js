@@ -31,10 +31,10 @@ const { readValidatorSet } = require('./validator_set_read')
 // gate row (xchain-indexer/src/protocol_changes/gates_3.js). The unit suite
 // holds this copy to that row whenever the sibling checkout is present.
 const STAKE_KEY_REUSE_ACTIVATION = Object.freeze({
-    'BTC:mainnet':  null,
-    'LTC:mainnet':  null,
-    'DOGE:mainnet': null,
-    mainnet:        null,
+    'BTC:mainnet':  0,
+    'LTC:mainnet':  0,
+    'DOGE:mainnet': 0,
+    mainnet:        0,
     'BTC:testnet':  156000,
     'LTC:testnet':  4897000,
     'DOGE:testnet': 67920000,

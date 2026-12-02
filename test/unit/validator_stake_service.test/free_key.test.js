@@ -28,7 +28,7 @@ describe('validator stake free-key rules', function () {
         expect(stakeKeyReuseHeight('testnet', 'BTC')).to.equal(156000)
         expect(stakeKeyReuseHeight('testnet', 'LTC')).to.equal(4897000)
         expect(stakeKeyReuseHeight('regtest', 'BTC')).to.equal(0)
-        expect(stakeKeyReuseHeight('mainnet', 'BTC')).to.equal(null)
+        expect(stakeKeyReuseHeight('mainnet', 'BTC')).to.equal(0)
         expect(stakeKeyReuseHeight('testnet', 'XYZ')).to.equal(null)
         expect(stakeKeyReuseHeight('constructor', null)).to.equal(null)
     })
