@@ -333,6 +333,8 @@ jobs:
       # gated on regtest a second time. Neither gate alone can carry it onto a shared
       # ledger, which is what makes a venue-local window safe to set at all.
       XCHAIN_COINPAY_EXPIRATION_S: "300"
+      # Let the explorer build coin pools when CI has no colocated checkpoint database.
+      ALLOW_NO_COLOCATED_HUB_DB: "1"
       # Drives BOTH the xchain-node checkout below and the `install` boot
       # argument, so the CLI running the install is the same version as the
       # stack it installs. Splitting those two was how "we tested the release"
