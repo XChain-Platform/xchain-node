@@ -21,6 +21,7 @@ const { readValidatorSet } = require('./validator_set_read')
 const { sumAmounts, readTip, isUndeactivated, assertExplorerFresh } = require('./free_key')
 const { sendLockFor, guardIdentity, releaseOnIndexWait, holdForSend } = require('./send_lock')
 const { readAddressSleep, sleepRefusal, sleepUnknownRefusal } = require('./address_sleep')
+const { resolveStakeFeePolicy } = require('./fee_policy')
 
 function defaultLog() {
     const logger = getLogger()
@@ -199,10 +200,12 @@ async function assertOwnerAwake(sdk, address, landBlock, fail) {
 }
 
 async function planAndUnstake(factoryDeps, opts, deps, sendLock) {
-    const { openValidatorSession, stakeTiming, fail, paren, explorerUrl, STAKE_TICK } = factoryDeps
+    const { openValidatorSession, stakeTiming, fail, paren, explorerUrl, STAKE_TICK,
+        assertSpendingAllowed } = factoryDeps
     const log = deps.log || defaultLog()
     const opened = openValidatorSession(opts, deps)
     const { network, coins, pubkey, sdk, session, address, assertIdentityUnchanged } = opened
+    const feePolicy = resolveStakeFeePolicy(opts, network)
     const timing = stakeTiming(coins, network)
 
     // Every acquisition verifies that init did not replace the identity while the lock was free.
@@ -223,16 +226,18 @@ async function planAndUnstake(factoryDeps, opts, deps, sendLock) {
     const timeoutMin = Number(opts.timeout)
     const timeoutMs = (Number.isFinite(timeoutMin) && timeoutMin > 0 ? timeoutMin : 120) * 60 * 1000
     const enc = {}
-    if (opts.feePerKb) enc.feePerKb = Number(opts.feePerKb)
+    if (feePolicy.feePerKb !== undefined) enc.feePerKb = feePolicy.feePerKb
 
     log('')
     log('  Sending UNSTAKE v0...')
+    assertSpendingAllowed(deps, [], 'UNSTAKE')
     // Hand the command lock back once the UNSTAKE is broadcast and the SDK starts its indexer wait.
     let r
     try {
         r = await session.submit({ action: 'UNSTAKE', params: { VERSION: 0, SIGNING_PUBKEY: pubkey } }, enc,
             { waitForIndexer: opts.wait !== false, timeout: timeoutMs, pollInterval: 15000,
-                onProgress: releaseOnIndexWait(sendLock), strictFreshness: true })
+                onProgress: releaseOnIndexWait(sendLock), strictFreshness: true,
+                maxFeeSats: feePolicy.maxFeeSats })
     } catch (err) {
         if (err && err.code === 'COIN_DATA_STALE') {
             throw fail('the explorer became stale before the UNSTAKE was signed. Nothing was sent. ' +
@@ -246,9 +251,10 @@ async function planAndUnstake(factoryDeps, opts, deps, sendLock) {
 }
 
 function createUnstakeValidator({
-    openValidatorSession, stakeTiming, fail, paren, explorerUrl, STAKE_TICK
+    openValidatorSession, stakeTiming, fail, paren, explorerUrl, STAKE_TICK, assertSpendingAllowed
 }) {
-    const factoryDeps = { openValidatorSession, stakeTiming, fail, paren, explorerUrl, STAKE_TICK }
+    const factoryDeps = { openValidatorSession, stakeTiming, fail, paren, explorerUrl, STAKE_TICK,
+        assertSpendingAllowed }
     /**
      * Run the unstake command: withdraw this validator's stake and leave the set.
      *

@@ -38,7 +38,7 @@ const SERVICE_HEALTHCHECK = {
     [XChainService.XCHAIN_DECODER]:       { portKey: 'DECODER_API_PORT',       probe: 'http_get', path: '/live', interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s', autoheal: true },
     [XChainService.XCHAIN_ENCODER]:       { portKey: 'ENCODER_API_PORT',       probe: 'http_get', authEnv: 'API_KEY', interval: '15s', timeout: '5s', retries: 3, startPeriod: DEPENDENCY_HEALTH_START_PERIOD },
     [XChainService.XCHAIN_UTXO_TRACKER]:  { portKey: 'UTXO_TRACKER_API_PORT',  probe: 'http_get', interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s' },
-    [XChainService.XCHAIN_INDEXER]:       { portKey: 'INDEXER_API_PORT',       probe: 'http_get', path: '/ready', interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s', autoheal: true },
+    [XChainService.XCHAIN_INDEXER]:       { portKey: 'INDEXER_API_PORT',       probe: 'http_get', interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s', autoheal: true },
     [XChainService.XCHAIN_REGTEST_MINER]: { portKey: 'REGTEST_MINER_API_PORT', probe: 'jsonrpc_health', interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s' },
     [HUB_MODULE_NAME]:                    { portKey: 'HUB_PORT',               probe: 'jsonrpc_health', interval: '15s', timeout: '5s', retries: 3, startPeriod: DEPENDENCY_HEALTH_START_PERIOD },
     [EXPLORER_MODULE_NAME]:               { portKey: 'EXPLORER_API_PORT_HTTP', probe: 'jsonrpc_ping', interval: '15s', timeout: '5s', retries: 3, startPeriod: DEPENDENCY_HEALTH_START_PERIOD },

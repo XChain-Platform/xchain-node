@@ -17,6 +17,7 @@
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
 const config = require('../../../../src/config')
@@ -88,6 +89,25 @@ function runHealthcheck(command, fakeBin) {
     return new Promise(resolve => spawn('sh', ['-c', command], { env }).on('close', resolve))
 }
 
+async function listenWithStatusRoute(indexer, requests) {
+    const app = express()
+    app.use((request, response, next) => { requests.push(request.url); next() })
+    mountStatusRoute(app, { indexer, XChainIndexer })
+    return new Promise(resolve => {
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener))
+    })
+}
+
+async function expectDatabaseHealthcheckFailure(server, fakeBin, requests) {
+    const port = String(server.address().port)
+    const args = buildHealthcheckArgs(XChainService.XCHAIN_INDEXER, { INDEXER_API_PORT: port })
+    const command = args[args.indexOf('--health-cmd') + 1]
+
+    assert.equal(await runHealthcheck(command, fakeBin), 1)
+    assert.ok(requests.length >= 1)
+    assert.ok(requests.every(request => request === '/status'))
+}
+
 const indexerRoot = findIndexerRoot()
 const express = require(path.join(indexerRoot, 'node_modules/express'))
 const { mountStatusRoute } = require(path.join(indexerRoot, 'src/api/status_endpoint.js'))
@@ -121,25 +141,36 @@ describe('indexer Docker healthcheck', function () {
     })
 
     it('turns unhealthy within the real indexer readiness stall window when halted', async function () {
-        const app = express()
         const requests = []
-        app.use((request, response, next) => { requests.push(request.url); next() })
-        mountStatusRoute(app, { indexer: makeHaltedIndexer(), XChainIndexer })
-        server = await new Promise(resolve => {
-            const listener = app.listen(0, '127.0.0.1', () => resolve(listener))
-        })
+        server = await listenWithStatusRoute(makeHaltedIndexer(), requests)
+        const port = String(server.address().port)
+        assert.equal((await fetch(`http://127.0.0.1:${port}/ready`)).status, 200)
+        await new Promise(resolve => setTimeout(resolve, 250))
+        assert.equal((await fetch(`http://127.0.0.1:${port}/ready`)).status, 503)
+        assert.ok(requests.every(request => request === '/ready'))
+    })
 
-        const scratchDir = path.resolve(__dirname, '../../../../tmp')
-        fs.mkdirSync(scratchDir, { recursive: true })
-        fakeBin = installWget(scratchDir)
+    it('keeps the Docker probe healthy while only readiness is failing', async function () {
+        const requests = []
+        server = await listenWithStatusRoute(makeHaltedIndexer(), requests)
+        fakeBin = installWget(os.tmpdir())
         const port = String(server.address().port)
         const args = buildHealthcheckArgs(XChainService.XCHAIN_INDEXER, { INDEXER_API_PORT: port })
         const command = args[args.indexOf('--health-cmd') + 1]
 
         assert.equal(await runHealthcheck(command, fakeBin), 0)
         await new Promise(resolve => setTimeout(resolve, 250))
-        assert.equal(await runHealthcheck(command, fakeBin), 1)
-        assert.ok(requests.length >= 3)
-        assert.ok(requests.every(request => request === '/ready'))
+        assert.equal(await runHealthcheck(command, fakeBin), 0)
+        assert.equal((await fetch(`http://127.0.0.1:${port}/ready`)).status, 503)
+        assert.deepEqual(requests.filter(request => request === '/status'), ['/status', '/status'])
+    })
+
+    it('turns the Docker probe unhealthy when the indexer database is unreachable', async function () {
+        const indexer = makeHaltedIndexer()
+        indexer.indexerDb.getLatestBlockIndex = async () => { throw new Error('database offline') }
+        const requests = []
+        server = await listenWithStatusRoute(indexer, requests)
+        fakeBin = installWget(os.tmpdir())
+        await expectDatabaseHealthcheckFailure(server, fakeBin, requests)
     })
 })

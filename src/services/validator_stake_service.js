@@ -41,6 +41,7 @@ const { readSleepState } = require('./validator_stake_service/address_sleep')
 const { readTokenRow } = require('./validator_stake_service/token_balance_read')
 const { entity, nativeBalance } = require('./validator_stake_service/address_balance_read')
 const { readMintState, overAddressCap, supplyHeadroomReason } = require('./validator_stake_service/mint_rules')
+const { haltRefusal } = require('./validator_stake_service/spend_halt')
 const STAKE_TICK = 'XCHAIN'
 // One stake that clears every capability floor at once. The highest is the hub's llm attestation
 // provider floor (min_stake_xchain in xchain-hub/src/validators/provider_registry/defaults.js), not the
@@ -124,7 +125,22 @@ function identityChanged(kind, before, after) {
     error.code = 'EVALIDATORCHANGED'
     return error
 }
-
+function assertSpendingAllowed(deps, sent = [], kind = 'transaction') {
+    const check = deps.haltRefusal || haltRefusal
+    const haltEnv = deps.env || { XCHAIN_SPEND_HALT: config.XCHAIN_SPEND_HALT,
+        XCHAIN_SPEND_HALT_FILE: config.XCHAIN_SPEND_HALT_FILE }
+    const refusal = check({
+        env: haltEnv,
+        configDir: deps.configDir || config.configDir,
+        statSync: deps.statSync,
+        readFileSync: deps.readFileSync
+    })
+    if (!refusal) return
+    const already = sent.length
+        ? ' Already broadcast: ' + sent.map(s => s.step + ' ' + s.txid).join(', ') + '.'
+        : ' Nothing was sent.'
+    throw fail(refusal + ' Stopped before the ' + kind + '.' + already + ' Lift the halt and re-run this command.')
+}
 // The stake WIF: wallets.env first, then the env var, then a hidden prompt.
 function resolveStakeWif(wallets) {
     if (wallets && wallets.STAKE_WIF_SECRET) return wallets.STAKE_WIF_SECRET
@@ -345,7 +361,7 @@ function openValidatorSession(opts, deps) {
         throw fail('the signing pubkey in validator.json is not 64 hex characters (an Ed25519 key), so the ' +
                    'indexer would refuse the STAKE after the MINT fees were spent. Restore validator.json. Nothing was sent.')
     }
-
+    if (opts.broadcast) assertSpendingAllowed(deps, [], 'stake wallet is opened')
     const wallets = readWalletsNow()
     const wif     = deps.wif || resolveStakeWif(wallets)
     const info    = publicWalletInfo(wallets)
@@ -375,7 +391,7 @@ const { createUnstakeValidator } = require('./validator_stake_service/unstake_op
 
 const operationHelpers = {
     openValidatorSession, stakeTiming, readChainState, planMints, explorerUrl,
-    chainedInputs, waitForBalance, fail, paren, STAKE_TICK, DEFAULT_STAKE_AMOUNT
+    chainedInputs, waitForBalance, fail, paren, STAKE_TICK, DEFAULT_STAKE_AMOUNT, assertSpendingAllowed
 }
 const stakeValidator = createStakeValidator(operationHelpers)
 const unstakeValidator = createUnstakeValidator(operationHelpers)

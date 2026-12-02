@@ -134,7 +134,7 @@ function makeSdk(chain = {}) {
     return { sdk, calls }
 }
 
-function run(opts, chain, settingsExtra = {}) {
+function run(opts, chain, settingsExtra = {}, depsExtra = {}) {
     const { sdk, calls } = makeSdk(chain)
     const logged = []
     const network = settingsExtra.network || 'testnet'
@@ -143,9 +143,12 @@ function run(opts, chain, settingsExtra = {}) {
         wallets:  { NETWORK: network, STAKE_ADDRESS: ADDRESS, STAKE_WIF_SECRET: 'cFakeWif' },
         makeSdk:  () => sdk,
         sdk:      { XChainSDK: function () { throw new Error('makeSdk should be used') } },
-        log:      m => logged.push(String(m))
+        log:      m => logged.push(String(m)),
+        ...depsExtra
     }
-    return stakeValidator(opts, deps).then(result => ({ result, calls, logged }))
+    return stakeValidator(opts, deps).then(
+        result => ({ result, calls, logged }),
+        error => { error.calls = calls; throw error })
 }
 
 module.exports = { PUBKEY, ADDRESS, makeSdk, run, tokenBody }

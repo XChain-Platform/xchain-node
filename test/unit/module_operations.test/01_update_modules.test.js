@@ -77,7 +77,7 @@ describe('moduleOperations', function () {
             const stubs = makeStubs()
             const ops = loadOperations(stubs)
             await ops.updateModules({ bitcoin: { mainnet: ['xchain-encoder'] } })
-            expect(stubs.db.getModuleContainer.calledWith('xchain-encoder', 'bitcoin', 'mainnet')).to.be.true
+            expect(stubs.db.getModuleContainerStrict.calledWith('xchain-encoder', 'bitcoin', 'mainnet')).to.be.true
         })
 
         it('rebuilds non-node modules via installModule (which re-clones internally)', async function () {
@@ -176,7 +176,7 @@ describe('moduleOperations', function () {
 
         it('recreates the node even when its container is missing (no silent no-op)', async function () {
             const stubs = makeStubs()
-            stubs.db.getModuleContainer.resolves(null) // node container crashed/removed
+            stubs.db.getModuleContainerStrict.resolves(null) // node container crashed/removed
             const ops = loadOperations(stubs)
             await ops.updateModules({ bitcoin: { mainnet: ['node'] } })
             expect(stubs.installModule.calledWith('node', 'bitcoin', 'mainnet', true, null)).to.be.true
@@ -195,7 +195,7 @@ describe('moduleOperations', function () {
 
         it('still skips a NON-node module whose container is missing', async function () {
             const stubs = makeStubs()
-            stubs.db.getModuleContainer.resolves(null)
+            stubs.db.getModuleContainerStrict.resolves(null)
             const ops = loadOperations(stubs)
             const warn = sinon.stub(console, 'warn')
             try {
@@ -218,7 +218,7 @@ describe('moduleOperations', function () {
 
         it('reports an uninstalled module as SKIPPED (empty updated list), and warns about it', async function () {
             const stubs = makeStubs()
-            stubs.db.getModuleContainer.resolves(null)
+            stubs.db.getModuleContainerStrict.resolves(null)
             const ops = loadOperations(stubs)
             const warn = sinon.stub(console, 'warn')
             let outcome
@@ -267,7 +267,7 @@ describe('moduleOperations', function () {
             ])
             // Refused BEFORE any rebuild machinery runs, so nothing is torn down.
             expect(stubs.installModule.called).to.be.false
-            expect(stubs.db.getModuleContainer.called).to.be.false
+            expect(stubs.db.getModuleContainerStrict.called).to.be.false
             expect(warn.calledWithMatch(/removed manually and reinstalled/)).to.be.true
         })
 

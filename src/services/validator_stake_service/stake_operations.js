@@ -18,6 +18,7 @@ const { getLogger } = require('../../observability/logger')
 const { sendLockFor, guardIdentity, releaseOnIndexWait, holdForSend } = require('./send_lock')
 const { sleepRefusal, sleepUnknownRefusal } = require('./address_sleep')
 const { amountUnits, fromUnits, assertExplorerFresh } = require('./free_key')
+const { resolveStakeFeePolicy } = require('./fee_policy')
 
 // A planned MINT amount as the plain decimal the wire carries (at most 8 places, above 0), or null.
 function mintAmountText(amount) {
@@ -181,9 +182,10 @@ async function sendStakeAction(context, progress, kind, params, isLast, inputs) 
     const wait = isLast && opts.wait !== false
     // Hold the command lock while this action is sent; the SDK's indexer wait hands it back.
     holdForSend(sendLock, progress.sent, kind)
+    context.assertSpendingAllowed(context.deps, progress.sent, kind)
     const submitOpts = {
         waitForIndexer: wait, timeout: timeoutMs, pollInterval: 15000,
-        onProgress: releaseOnIndexWait(sendLock)
+        onProgress: releaseOnIndexWait(sendLock), maxFeeSats: context.maxFeeSats
     }
     if (progress.sent.length === 0) submitOpts.strictFreshness = true
     let r
@@ -238,7 +240,8 @@ function prepareBroadcast(context) {
     const timeoutMin = Number(opts.timeout)
     context.timeoutMs = (Number.isFinite(timeoutMin) && timeoutMin > 0 ? timeoutMin : 120) * 60 * 1000
     context.baseEncoder = {}
-    if (opts.feePerKb) context.baseEncoder.feePerKb = Number(opts.feePerKb)
+    if (context.feePolicy.feePerKb !== undefined) context.baseEncoder.feePerKb = context.feePolicy.feePerKb
+    context.maxFeeSats = context.feePolicy.maxFeeSats
 
     // Check every MINT amount before the first send: one past 8 places is rejected after its fee is spent.
     const mintTexts = plan.mints.map(mintAmountText)
@@ -333,7 +336,8 @@ function logDryRun(log, stepCount) {
 
 function createStakeValidator(helpers) {
     const { openValidatorSession, stakeTiming, readChainState, planMints, explorerUrl,
-        chainedInputs, waitForBalance, fail, paren, STAKE_TICK, DEFAULT_STAKE_AMOUNT } = helpers
+        chainedInputs, waitForBalance, fail, paren, STAKE_TICK, DEFAULT_STAKE_AMOUNT,
+        assertSpendingAllowed } = helpers
 
     /**
      * Run the stake command. `deps` lets tests inject an SDK factory and a
@@ -355,6 +359,7 @@ function createStakeValidator(helpers) {
         const amount = resolveStakeAmount(opts.amount, DEFAULT_STAKE_AMOUNT, fail, STAKE_TICK)
         const opened = openValidatorSession(opts, deps)
         const { network, coins, pubkey, sdk, session, address, assertIdentityUnchanged } = opened
+        const feePolicy = resolveStakeFeePolicy(opts, network)
         const timing = stakeTiming(coins, network)
         // Every acquisition verifies that init did not replace the identity while the lock was free.
         sendLock = guardIdentity(sendLock, assertIdentityUnchanged)
@@ -385,7 +390,7 @@ function createStakeValidator(helpers) {
 
         return broadcastStake({ opts, sdk, session, address, coins, pubkey, amount, plan, log, timing,
             explorerUrl, chainedInputs, waitForBalance, paren, STAKE_TICK, sendLock, fail,
-            readChainState, planMints, network })
+            readChainState, planMints, network, feePolicy, assertSpendingAllowed, deps })
     }
 }
 

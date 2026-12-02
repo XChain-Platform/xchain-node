@@ -14,6 +14,7 @@ const { expect } = require('chai')
 const sinon = require('sinon')
 const { Command } = require('commander')
 const { registerPreRecoveryCommands } = require('../../../src/cli/errors')
+const { resetHubCheckpoints } = require('../../../src/cli/reset_hub_checkpoints')
 
 const row = (name, state = 'running') => ({ ID: name + '-id', Names: name, State: state })
 
@@ -32,31 +33,44 @@ const ENVIRONMENTS = {
     'rail-dogecoin-regtest-xchain-indexer-id': ['INDEXER_DB_NAME=Doge_Indexer']
 }
 
-function harness(probe = null) {
+function harness(probe = null, options = {}) {
     const rebuilt = [], events = [], logins = []
-    const execFileAsync = sinon.stub().callsFake(async (command, args, options) => {
-        if (args[0] === 'ps') return { stdout: CONTAINERS.map(value => JSON.stringify(value)).join('\n') }
+    const containers = CONTAINERS.map(container => ({
+        ...container, State: options.states && options.states[container.ID] || container.State
+    }))
+    const execFileAsync = sinon.stub().callsFake(async (command, args, execOptions) => {
+        if (args[0] === 'ps') return { stdout: containers.map(value => JSON.stringify(value)).join('\n') }
         if (args[0] === 'inspect') return { stdout: JSON.stringify(ENVIRONMENTS[args[5]]) }
         const [script, database, table, query] = [args[6], args[8], args[9], args[10]]
-        logins.push({ argv: args.join(' '), password: options && options.env && options.env.MYSQL_PWD })
+        logins.push({ argv: args.join(' '), password: execOptions && execOptions.env && execOptions.env.MYSQL_PWD })
         if (query && query.includes('information_schema.TABLES')) {
             const answer = probe ? probe({ script, database, table, query }) : undefined
             if (answer !== undefined) return answer
             return { stdout: '1\n' }
         }
-        rebuilt.push(database + '.' + table)
+        const target = database + '.' + table
+        rebuilt.push(target)
         return { stdout: '' }
     })
+    const statusChanged = sinon.stub().resolves()
     const dependencies = {
         NODE_PREFIX: 'rail', HUB_MODULE_NAME: 'xchain-hub', INDEXER_MODULE_NAME: 'xchain-indexer', EXTERNAL_DB: false, execFileAsync,
-        stopContainer: async (id) => { events.push('stop:' + id); return true },
-        startContainer: async (id) => { events.push('start:' + id); return true },
+        stopContainer: async (id) => {
+            events.push('stop:' + id)
+            if (id === options.failStop) throw new Error('stop refused')
+            return true
+        },
+        startContainer: async (id) => {
+            events.push('start:' + id)
+            if (id === options.failStart) throw new Error('start refused')
+            return true
+        },
         stopModuleContainer: (...args) => args[0](args[4]),
         getContainerStopSettings: sinon.stub().resolves(null),
-        statusChanged: sinon.stub().resolves(),
+        statusChanged,
         rootPassword: async () => 'root-pw'
     }
-    return { rebuilt, events, logins, dependencies }
+    return { rebuilt, events, logins, dependencies, statusChanged }
 }
 
 async function drive(state, extra = []) {
@@ -129,6 +143,64 @@ describe('CLI reset hub-checkpoints: federation peers and --with-capabilities @r
         }
         expect(exit.firstCall.args[0]).to.equal(1)
         expect(resetModules.called).to.equal(false)
+    })
+})
+
+describe('CLI reset hub-checkpoints: recovery failure safety', function () {
+    it('stops and restarts restarting and paused targets but leaves created targets down', async function () {
+        const state = harness(null, { states: {
+            'rail-xchain-hub-b-id': 'restarting',
+            'rail-dogecoin-regtest-xchain-indexer-id': 'paused',
+            'rail-xchain-explorer-id': 'created'
+        } })
+        const log = sinon.stub(console, 'log')
+        try {
+            expect(await resetHubCheckpoints(true, state.dependencies)).to.equal(true)
+        } finally {
+            log.restore()
+        }
+        for (const id of ['rail-xchain-hub-b-id', 'rail-dogecoin-regtest-xchain-indexer-id']) {
+            expect(state.events).to.include('stop:' + id)
+            expect(state.events).to.include('start:' + id)
+        }
+        expect(state.events).to.not.include('stop:rail-xchain-explorer-id')
+        expect(state.events).to.not.include('start:rail-xchain-explorer-id')
+    })
+
+    it('reports a hub rollback failure and refreshes status after an abort', async function () {
+        const state = harness(null, {
+            failStop: 'rail-xchain-hub-b-id', failStart: 'rail-xchain-hub-id'
+        })
+        const log = sinon.stub(console, 'log')
+        try {
+            expect(await resetHubCheckpoints(true, state.dependencies)).to.equal(false)
+            const output = log.args.flat().join('\n')
+            expect(output).to.include('rail-xchain-hub-b')
+            expect(output).to.include('Restarted 0 of 1 already-stopped service(s)')
+            expect(output).to.include('STILL DOWN, start by hand: rail-xchain-hub (start refused)')
+        } finally {
+            log.restore()
+        }
+        expect(state.rebuilt).to.deep.equal([])
+        expect(state.statusChanged.calledOnce).to.equal(true)
+    })
+
+    it('reports mirror rollback failures instead of discarding them', async function () {
+        const state = harness(null, {
+            failStop: 'rail-dogecoin-regtest-xchain-indexer-id',
+            failStart: 'rail-xchain-hub-b-id'
+        })
+        const log = sinon.stub(console, 'log')
+        try {
+            expect(await resetHubCheckpoints(true, state.dependencies)).to.equal(false)
+            const output = log.args.flat().join('\n')
+            expect(output).to.include('rail-dogecoin-regtest-xchain-indexer')
+            expect(output).to.include('STILL DOWN, start by hand: rail-xchain-hub-b (start refused)')
+        } finally {
+            log.restore()
+        }
+        expect(state.rebuilt).to.deep.equal([])
+        expect(state.statusChanged.calledOnce).to.equal(true)
     })
 })
 

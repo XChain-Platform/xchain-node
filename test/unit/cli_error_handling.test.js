@@ -61,6 +61,21 @@ function loadUpdateAction(updateModulesStub) {
     return loadCli({ updateModules: updateModulesStub })
 }
 
+async function runUpdate(program) {
+    await program.parseAsync(['update', 'xchain-indexer', 'bitcoin', 'regtest', 'master'], { from: 'user' })
+}
+
+async function verifyRegistryFailureExit(exitStub, errorStub) {
+    const program = loadUpdateAction(sinon.stub().resolves({
+        updated: [], skipped: [],
+        failed: [{ module: 'xchain-indexer', coin: 'bitcoin', network: 'regtest', reason: 'module registry unreadable (pool closed)' }]
+    }))
+    await runUpdate(program)
+    expect(errorStub.calledWithMatch(/xchain-indexer \(bitcoin regtest\).*registry unreadable/)).to.be.true
+    expect(exitStub.calledWith(1)).to.be.true
+    expect(exitStub.calledWith(0)).to.be.false
+}
+
 // The row this covers: `update` printed a refusal / did nothing and still left
 // the shell with a success code, so every `&& echo ok`, CI step and deploy
 // script concluded the redeploy had landed.
@@ -74,10 +89,6 @@ describe('CLI `update` exit code', function () {
     })
 
     afterEach(function () { sinon.restore() })
-
-    async function runUpdate(program) {
-        await program.parseAsync(['update', 'xchain-indexer', 'bitcoin', 'regtest', 'master'], { from: 'user' })
-    }
 
     it('exits NON-ZERO when the update throws (skew-guard refusal)', async function () {
         const refusal = new Error('update refused: xchain-indexer requires hub >= 2.2.0')
@@ -122,6 +133,9 @@ describe('CLI `update` exit code', function () {
         expect(exitStub.calledWith(1)).to.be.true
         expect(exitStub.calledWith(0)).to.be.false
     })
+
+    it('names registry failures when no requested module was updated',
+        async function () { await verifyRegistryFailureExit(exitStub, errorStub) })
 })
 
 // Same shape as the `update` no-op above: `recreate` printed "recreate does not

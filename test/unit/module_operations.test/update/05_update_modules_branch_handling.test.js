@@ -29,7 +29,7 @@ describe('moduleOperations', function () {
 
         it('skips module when container ID is not found', async function () {
             const stubs = makeStubs()
-            stubs.db.getModuleContainer.resolves(null)
+            stubs.db.getModuleContainerStrict.resolves(null)
             const ops = loadOperations(stubs)
             const warn = sinon.stub(console, 'warn')
             let result

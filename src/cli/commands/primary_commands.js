@@ -47,11 +47,11 @@ function registerUninstall(program, deps) {
 
 function updateFailureMessage(outcome, redactSecrets) {
     if (Array.isArray(outcome.updated) && outcome.updated.length === 0) {
-        const why = (outcome.skipped || [])
+        const why = [...(outcome.skipped || []), ...(outcome.failed || [])]
             .map(item => `${item.module} (${item.coin} ${item.network}): ${item.reason}`)
             .join('; ')
         return 'update failed: nothing was updated' +
-            (why ? ' - ' + why : ' (no requested service matched an installed container)')
+            (why ? ' - ' + redactSecrets(why) : ' (no requested service matched an installed container)')
     }
     if (!Array.isArray(outcome.failed) || outcome.failed.length === 0) return null
     const updated = outcome.updated

@@ -20,6 +20,7 @@ let fs                  = require('fs')
 const path              = require('path')
 let { execFile }        = require('child_process')
 const { promisify }     = require('util')
+const { parseArchiveStampMs } = require('./archive_stamp')
 let execFileAsync       = promisify(execFile)
 
 let { XChainService, tmpDir } = require('../../config')
@@ -193,17 +194,17 @@ async function getBootstrapFilesList(coin, network, module) {
             // Only real archives are restorable. The directory also holds
             // the detached .sig (and older .sha256) sidecars, and listing those as
             // choices invites restoring a signature file.
-            if (stats.isFile() && isBootstrapArchiveName(fileName))
-                fileList.push({ name: fileName, mtimeMs: Number(stats.mtimeMs) || 0 })
+            if (stats.isFile() && isBootstrapArchiveName(fileName)) {
+                const mtimeMs = Number(stats.mtimeMs) || 0
+                fileList.push({
+                    name: fileName,
+                    sortMs: parseArchiveStampMs(fileName) ?? mtimeMs
+                })
+            }
         }
-        // NEWEST FIRST. This came back in raw readdir order, which is
-        // effectively arbitrary and in practice oldest-first, so every caller
-        // that reached for "the latest" by taking the head of the list restored
-        // the OLDEST archive instead. Sorting here fixes the interactive menu
-        // and any scripted driver at once; ties break on the name, which embeds
-        // the build timestamp, so the order is total and reproducible even when
-        // mtimes are equal or unavailable.
-        fileList.sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.name.localeCompare(a.name))
+        // Rank named archives by their publication stamp, matching latest.php
+        // and bootstraps.build.js. Use mtime only when a name has no valid stamp.
+        fileList.sort((a, b) => (b.sortMs - a.sortMs) || b.name.localeCompare(a.name))
         return fileList.map(f => f.name)
     } catch (err) {
         throw err

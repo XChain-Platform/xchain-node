@@ -227,8 +227,8 @@ describe('ValidatorStakeService', function () {
         })
 
         it('passes --fee-per-kb through to the encoder', async function () {
-            const { calls } = await run({ broadcast: true, feePerKb: '0.0001' }, { xchain: 25000, coin: '0.001' })
-            expect(calls.stake[0].enc).to.deep.equal({ feePerKb: 0.0001 })
+            const { calls } = await run({ broadcast: true, feePerKb: '2000' }, { xchain: 25000, coin: '0.001' })
+            expect(calls.stake[0].enc).to.deep.equal({ feePerKb: 2000 })
         })
     })
 })

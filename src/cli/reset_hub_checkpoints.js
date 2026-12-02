@@ -57,8 +57,9 @@ function commandOutput(result) {
 function dockerName(container) {
     return String(container.Names || container.Name || '').replace(/^\//, '')
 }
-function running(container) {
-    return String(container.State || '').toLowerCase() === 'running'
+const DOWN_STATES = new Set(['created', 'dead', 'exited'])
+function live(container) {
+    return !DOWN_STATES.has(String(container.State || '').toLowerCase())
 }
 function safeDatabaseName(value, label) {
     const name = String(value || '')
@@ -186,10 +187,17 @@ function serviceFor(container, deps) {
 }
 
 async function stopContainers(containers, stopped, deps) {
-    for (const container of containers.filter(running)) {
+    for (const container of containers.filter(live)) {
         const id = container.ID || dockerName(container)
-        await deps.stopModuleContainer(deps.stopContainer, serviceFor(container, deps), '', '', id,
-            undefined, deps.getContainerStopSettings)
+        const state = String(container.State || 'unknown').toLowerCase()
+        if (state !== 'running') console.log(`Stopping ${dockerName(container)} reported as ${state}`)
+        try {
+            await deps.stopModuleContainer(deps.stopContainer, serviceFor(container, deps), '', '', id,
+                undefined, deps.getContainerStopSettings)
+        } catch (err) {
+            const detail = (err && err.message) || String(err)
+            throw new Error(`${dockerName(container)}: ${detail}`)
+        }
         stopped.push(container)
     }
 }
@@ -202,6 +210,26 @@ async function startContainers(containers, failures, deps) {
             failures.push(`${dockerName(container)} (${(err && err.message) || String(err)})`)
         }
     }
+}
+
+async function refreshStatus(deps) {
+    try {
+        await deps.statusChanged()
+    } catch (err) {
+        console.log(`  WARNING: could not refresh service status (${(err && err.message) || String(err)})`)
+    }
+}
+
+async function abortBeforeAnyWipe(kind, err, stopped, deps) {
+    const failures = []
+    await startContainers(stopped, failures, deps)
+    console.log(`Aborted: ${kind} failed to stop (${(err && err.message) || String(err)}). No data was touched.`)
+    if (stopped.length > 0) {
+        console.log(`  Restarted ${stopped.length - failures.length} of ${stopped.length} already-stopped service(s).`)
+    }
+    if (failures.length > 0) console.log(`  STILL DOWN, start by hand: ${failures.join(', ')}`)
+    if (stopped.length > 0) await refreshStatus(deps)
+    return false
 }
 
 function stackHubs(stacks) {
@@ -246,16 +274,12 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
     try {
         await stopContainers(stackHubs(stacks), hubs, deps)
     } catch (err) {
-        await startContainers(hubs, restartFailures, deps)
-        console.log(`Aborted: a rail hub failed to stop (${(err && err.message) || String(err)}). No data was touched.`)
-        return false
+        return abortBeforeAnyWipe('a rail hub', err, hubs, deps)
     }
     try {
         await stopContainers(stacks.flatMap(stack => stack.mirrors), mirrors, deps)
     } catch (err) {
-        await startContainers(mirrors.concat(hubs), restartFailures, deps)
-        console.log(`Aborted: a checkpoint mirror failed to stop (${(err && err.message) || String(err)}). No data was touched.`)
-        return false
+        return abortBeforeAnyWipe('a checkpoint mirror', err, mirrors.concat(hubs), deps)
     }
     let failure = null
     try { await rebuildCheckpointTables(stacks, tables, deps) } catch (err) { failure = err }

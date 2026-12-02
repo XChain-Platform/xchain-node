@@ -38,8 +38,8 @@
  * snapshot seams (XDEX_SEED_LOCAL_VALIDATOR, XDEX_SNAPSHOT_BLOCK),
  * XCHAIN_CONFIRMATIONS_*, and the XC_*_ACTIVATION and XC_*_TIME gate arms
  * follow the same rule: the hub reads them from the environment on regtest.
- * Confirmation depths are floored on mainnet/testnet only; standalone honors
- * them but has no validator peers to diverge from, so only regtest is guarded.
+ * Confirmation depths below the defaults are ignored on mainnet/testnet, but raised values
+ * are guarded there. Standalone has no validator peers, so its values remain unguarded.
  *
  * Listing them unconditionally would be worse than leaving them out: this guard
  * counts a DROP as drift, so a mainnet hub whose container still carries a
@@ -56,21 +56,17 @@
  ********************************************************************/
 
 const { HUB_MODULE_NAME, HUB_CONSENSUS_DRIFT_ENV } = require('../config')
-const {
-    SHARED_REGTEST_GATE_ARMS, HUB_ONLY_REGTEST_GATE_ARMS
-} = require('../config/regtest_gate_arms')
+const { DEFAULT_CONFIRMATIONS } = require('../coins')
+const { SHARED_REGTEST_GATE_ARMS, HUB_ONLY_REGTEST_GATE_ARMS } = require('../config/regtest_gate_arms')
 const { getDockerContainerImageName } = require('./config_service')
 const { readContainerEnv } = require('./db_credential_drift')
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
-
 // Escape hatch, shaped like DbCredentialDrift's, for an operator deliberately
 // changing one of these values on a live hub rather than losing it by accident.
 const DRIFT_OVERRIDE_ENV = 'XCHAIN_NODE_ALLOW_HUB_CONSENSUS_ENV_DRIFT'
-
 // Tags the refusal, distinguishing it from an unrelated docker failure.
 const DRIFT_ERROR_CODE = 'HUB_CONSENSUS_ENV_DRIFT'
-
 // Grouped for the warning/error text; CONSENSUS_ENV_KEYS (below) is the flat
 // list every comparison actually walks.
 const CONSENSUS_ENV_GROUPS = [
@@ -102,8 +98,9 @@ const CONSENSUS_ENV_GROUPS = [
     },
     { keys: ['XCHAIN_CONFIRMATIONS_BTC', 'XCHAIN_CONFIRMATIONS_LTC', 'XCHAIN_CONFIRMATIONS_DOGE'],
         honoredOn: ['regtest'],
+        honoredWhenRaisedOn: ['mainnet', 'testnet'],
         why: 'per-coin confirmation depth followers enforce; losing a regtest override reverts to deeper ' +
-            'defaults and declines venue peers\' shallower proposals'
+            'defaults, while losing a live-network raise returns this validator to a shallower default'
     },
     {
         keys: ['CHECKPOINT_INTERVAL_BLOCKS', 'ANCHOR_CHECKPOINT_EVERY_N', 'ANCHOR_ELECTION_TOLERANCE_BLOCKS', 'CHECKPOINT_CONFIRMATIONS'],
@@ -168,7 +165,6 @@ const CONSENSUS_ENV_KEYS = CONSENSUS_ENV_GROUPS.flatMap(g => g.keys)
 // in its own right (the first group), so a deploy that would drop it is refused
 // on that ground before any of its gating consequences matter.
 const NETWORK_KEY = 'HUB_NETWORK'
-
 /**
  * The network this deploy's hub will actually run as, lowercased, for deciding
  * which network-gated keys are in force. '' means standalone/unset, which every
@@ -194,21 +190,25 @@ function resolveHubNetwork(intended, liveEnv) {
     }
     return ''
 }
-
 /**
  * Whether a consensus-shaped key is honored by a hub running on `network`.
  * An ungated group (no `honoredOn`) is honored everywhere.
  *
  * @param {string} key
  * @param {string} network Lowercased network name, '' for standalone/unset.
+ * @param {string|number} [value] Value to test for groups with value-aware gates.
  * @returns {boolean}
  */
-function isConsensusEnvKeyHonoredOn(key, network) {
+function isConsensusEnvKeyHonoredOn(key, network, value) {
     const group = CONSENSUS_ENV_GROUPS.find(g => g.keys.includes(key))
     if (!group || !group.honoredOn) return true
-    return group.honoredOn.includes(String(network || '').toLowerCase())
+    const normalizedNetwork = String(network || '').toLowerCase()
+    if (group.honoredOn.includes(normalizedNetwork)) return true
+    if (!group.honoredWhenRaisedOn || !group.honoredWhenRaisedOn.includes(normalizedNetwork)) return false
+    const tick = String(key).replace('XCHAIN_CONFIRMATIONS_', '')
+    const parsed = parseInt(String(value), 10)
+    return Number.isFinite(parsed) && parsed > DEFAULT_CONFIRMATIONS[tick]
 }
-
 /**
  * The consensus-shaped keys in force on `network`: the flat list minus every
  * network-gated key this hub would ignore. Everything the guard walks (drift
@@ -221,7 +221,6 @@ function isConsensusEnvKeyHonoredOn(key, network) {
 function consensusEnvKeysForNetwork(network) {
     return CONSENSUS_ENV_KEYS.filter(key => isConsensusEnvKeyHonoredOn(key, network))
 }
-
 /**
  * Which of the consensus-shaped keys this deploy supplies vs. leaves for the
  * hub's own default. Pure: reads only the objects passed in.
@@ -236,7 +235,9 @@ function consensusEnvKeysForNetwork(network) {
  */
 function describeConsensusEnvSupply(intended, network, carriedKeys = []) {
     const src = intended || {}
-    const scope = consensusEnvKeysForNetwork(network === undefined ? resolveHubNetwork(src, null) : network)
+    const effectiveNetwork = network === undefined ? resolveHubNetwork(src, null) : network
+    const scope = CONSENSUS_ENV_KEYS.filter(key =>
+        isConsensusEnvKeyHonoredOn(key, effectiveNetwork, src[key]))
     const supplied = []
     const carried = []
     const defaulted = []
@@ -249,7 +250,6 @@ function describeConsensusEnvSupply(intended, network, carriedKeys = []) {
     }
     return { supplied, carried, defaulted }
 }
-
 /**
  * Compare the env a deploy is about to write against the env a running hub
  * container already carries. Pure: no docker, no logging.
@@ -272,15 +272,16 @@ function findHubConsensusEnvDrift(intended, liveEnv) {
     const drift = []
     if (!liveEnv) return drift
     const next = intended || {}
-    for (const key of consensusEnvKeysForNetwork(resolveHubNetwork(next, liveEnv))) {
+    const network = resolveHubNetwork(next, liveEnv)
+    for (const key of CONSENSUS_ENV_KEYS) {
         const live = liveEnv[key]
+        if (!isConsensusEnvKeyHonoredOn(key, network, live)) continue
         if (live === undefined || live === null || live === '') continue
         const nextValue = (next[key] === undefined || next[key] === null) ? '' : String(next[key])
         if (nextValue !== String(live)) drift.push({ key })
     }
     return drift
 }
-
 /**
  * Render the refusal. Names the KEYS only, never the values (one of them,
  * XCHAIN_PRICE_INDEXER_DB_PASS, is a credential).
@@ -381,7 +382,6 @@ async function assertNoHubConsensusEnvDrift(environmentVariables, deps = {}) {
 function isHubConsensusEnvDriftError(err) {
     return !!err && err.code === DRIFT_ERROR_CODE
 }
-
 module.exports = {
     DRIFT_OVERRIDE_ENV,
     DRIFT_ERROR_CODE,

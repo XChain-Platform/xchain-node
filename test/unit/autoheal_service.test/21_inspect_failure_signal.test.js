@@ -93,7 +93,7 @@ describe(TITLE, () => {
         expect(result.failed).to.have.length(0)
         expect(ctx.service.autohealExitCode(result)).to.equal(3)
         expect(logged(ctx.error, /cannot inspect indexer|cannot inspect xchain-indexer/)).to.be.true
-        expect(logged(ctx.error, /could not inspect 2 opted-in container/)).to.be.true
+        expect(logged(ctx.error, /could not inspect or read status for 2 opted-in container/)).to.be.true
         expect(logged(ctx.log, /nothing to do/)).to.be.false
     })
 

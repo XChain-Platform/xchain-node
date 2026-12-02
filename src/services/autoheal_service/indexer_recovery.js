@@ -32,6 +32,7 @@ const nodeUtil = require('util')
 const configService = require('../config_service')
 const bootstrapHealthGate = require('../bootstrap_health_gate')
 const { getLastHealthyProbeMs, isRecoveryEstablished } = require('./restart_state.js')
+const { inspectErrorText } = require('./pass_signals.js')
 const { getLogger } = require('../../observability/logger')
 const logger = getLogger()
 const execFileAsync = nodeUtil.promisify(childProcess.execFile)
@@ -61,9 +62,18 @@ async function defaultReadIndexerStatus(candidate) {
     return probeReadinessSurface(candidate.containerId, port, '/status', runner)
 }
 
-async function indexerRecoveryVerdict(candidate, state, readIndexerStatus) {
+async function indexerRecoveryVerdict(candidate, state, readIndexerStatus, result) {
     if (candidate.module !== 'xchain-indexer') return { recovery: 'recovered', payload: null }
-    const payload = await readIndexerStatus(candidate)
+    let payload
+    try {
+        payload = await readIndexerStatus(candidate)
+    } catch (err) {
+        const { module, coin, network, containerId, label } = candidate
+        const error = inspectErrorText(err)
+        if (result) result.inspectErrors.push({ module, coin, network, containerId, error })
+        logger.error(`autoheal: cannot read progress status of ${label}: ${error}`)
+        return { recovery: 'unknown', payload: null }
+    }
     const recovery = classifyIndexerRecovery(payload, state.restarts[candidate.containerId])
     return { recovery, payload }
 }
@@ -78,7 +88,7 @@ async function skipNonUnhealthy(candidate, health, state, probationMs, result, r
     }
     if (!health || health.Status !== 'healthy' || state.restartCount[containerId] === undefined ||
         !isRecoveryEstablished(getLastHealthyProbeMs(health), state.restarts[containerId], probationMs)) return changed
-    const { recovery, payload } = await indexerRecoveryVerdict(candidate, state, readIndexerStatus)
+    const { recovery, payload } = await indexerRecoveryVerdict(candidate, state, readIndexerStatus, result)
     if (recovery === 'recovered' || recovery === 'fallback') {
         delete state.restartCount[containerId]
         return true
