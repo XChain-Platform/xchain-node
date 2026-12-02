@@ -163,9 +163,9 @@ services:
               ('bitcoin', 'regtest', 'xchain-indexer', 'port', '3004'),
               ('bitcoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
               ('bitcoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
-              ('bitcoin', 'regtest', 'xchain-indexer', 'db_name', 'XChain_BTC_Regtest_Indexer'),
-              ('bitcoin', 'regtest', 'xchain-indexer', 'db_user', 'root'),
-              ('bitcoin', 'regtest', 'xchain-indexer', 'db_pass', UNHEX('$${db_pass_hex}')),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'name', 'XChain_BTC_Regtest_Indexer'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}')),
               ('litecoin', 'regtest', 'xchain-decoder', 'host', 'db'),
               ('litecoin', 'regtest', 'xchain-decoder', 'port', '3306'),
               ('litecoin', 'regtest', 'xchain-decoder', 'name', 'XChain_LTC_Regtest_Decoder'),
@@ -175,9 +175,9 @@ services:
               ('litecoin', 'regtest', 'xchain-indexer', 'port', '3004'),
               ('litecoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
               ('litecoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
-              ('litecoin', 'regtest', 'xchain-indexer', 'db_name', 'XChain_LTC_Regtest_Indexer'),
-              ('litecoin', 'regtest', 'xchain-indexer', 'db_user', 'root'),
-              ('litecoin', 'regtest', 'xchain-indexer', 'db_pass', UNHEX('$${db_pass_hex}')),
+              ('litecoin', 'regtest', 'xchain-indexer', 'name', 'XChain_LTC_Regtest_Indexer'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}')),
               ('dogecoin', 'regtest', 'xchain-decoder', 'host', 'db'),
               ('dogecoin', 'regtest', 'xchain-decoder', 'port', '3306'),
               ('dogecoin', 'regtest', 'xchain-decoder', 'name', 'XChain_DOGE_Regtest_Decoder'),
@@ -187,9 +187,9 @@ services:
               ('dogecoin', 'regtest', 'xchain-indexer', 'port', '3004'),
               ('dogecoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
               ('dogecoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
-              ('dogecoin', 'regtest', 'xchain-indexer', 'db_name', 'XChain_DOGE_Regtest_Indexer'),
-              ('dogecoin', 'regtest', 'xchain-indexer', 'db_user', 'root'),
-              ('dogecoin', 'regtest', 'xchain-indexer', 'db_pass', UNHEX('$${db_pass_hex}'))
+              ('dogecoin', 'regtest', 'xchain-indexer', 'name', 'XChain_DOGE_Regtest_Indexer'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}'))
             ON DUPLICATE KEY UPDATE param_value = VALUES(param_value), updated_at = NOW();"
         done
     restart: "no"
