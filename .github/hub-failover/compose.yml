@@ -138,6 +138,62 @@ services:
       test: ["CMD-SHELL", "wget -qO- --post-data='{\"jsonrpc\":\"2.0\",\"method\":\"health\",\"id\":1}' --header='Content-Type: application/json' http://127.0.0.1:10000/ >/dev/null 2>&1"]
     restart: unless-stopped
 
+  hub-config-init:
+    image: xchain-node-database
+    depends_on:
+      hub-a:
+        condition: service_healthy
+      hub-b:
+        condition: service_healthy
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:-hub-failover-db}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        db_pass_hex=$$(printf %s "$${MARIADB_ROOT_PASSWORD}" | od -An -tx1 | tr -d ' \n')
+        for database in XChain_Hub_A XChain_Hub_B; do
+          mariadb -h db -uroot -p"$${MARIADB_ROOT_PASSWORD}" "$${database}" -e "
+            INSERT INTO configs (coin, network, module, param_name, param_value) VALUES
+              ('bitcoin', 'regtest', 'xchain-decoder', 'host', 'db'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'port', '3306'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'name', 'XChain_BTC_Regtest_Decoder'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'user', 'root'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'pass', UNHEX('$${db_pass_hex}')),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'host', 'btc-indexer'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'port', '3004'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'name', 'XChain_BTC_Regtest_Indexer'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}')),
+              ('litecoin', 'regtest', 'xchain-decoder', 'host', 'db'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'port', '3306'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'name', 'XChain_LTC_Regtest_Decoder'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'user', 'root'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'pass', UNHEX('$${db_pass_hex}')),
+              ('litecoin', 'regtest', 'xchain-indexer', 'host', 'ltc-indexer'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'port', '3004'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'name', 'XChain_LTC_Regtest_Indexer'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}')),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'host', 'db'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'port', '3306'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'name', 'XChain_DOGE_Regtest_Decoder'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'user', 'root'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'pass', UNHEX('$${db_pass_hex}')),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'host', 'doge-indexer'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'port', '3004'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'name', 'XChain_DOGE_Regtest_Indexer'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}'))
+            ON DUPLICATE KEY UPDATE param_value = VALUES(param_value), updated_at = NOW();"
+        done
+    restart: "no"
+
   hub-federation-init:
     image: xchain-node-xchain-hub
     depends_on:
@@ -338,6 +394,8 @@ services:
   explorer:
     image: xchain-node-xchain-explorer
     depends_on:
+      hub-config-init:
+        condition: service_completed_successfully
       hub-a:
         condition: service_healthy
       btc-indexer:
