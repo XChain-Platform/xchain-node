@@ -126,6 +126,18 @@ function useStubs() {
     afterEach(restoreStubs)
 }
 
+// Serves a lightweight release ref whose commit carries package.json `version`.
+function lightweightReleaseExec(version) {
+    const commit = 'a'.repeat(40)
+    return sinon.stub().callsFake(async (bin, args) => {
+        const key = bin === 'git' ? args.slice(2).join(' ') : bin
+        if (key.startsWith('cat-file -t')) return { stdout: 'commit\n' }
+        if (key.startsWith('rev-parse --verify')) return { stdout: `${commit}\n` }
+        if (key.startsWith(`show ${commit}:package.json`)) return { stdout: JSON.stringify({ version }) + '\n' }
+        return { stdout: '' }
+    })
+}
+
 describe('release signature adapter', function () {
     useStubs()
 
@@ -170,7 +182,7 @@ describe('self update adapter', function () {
                     commit: 'c'.repeat(40),
                     dirty: []
                 }),
-                execFile: sinon.stub().resolves({ stdout: '' }),
+                execFile: lightweightReleaseExec('1.2.3'),
                 verifyGitTagSignature: sinon.stub().throws(new Error('signature unavailable')),
                 signatureCheckDisabled: () => true,
                 spawn,

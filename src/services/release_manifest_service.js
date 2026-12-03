@@ -33,7 +33,8 @@ const { version: installedNodeVersion } = require('../../package.json')
 
 const { githubApiHeaders, githubRateLimitError, GITHUB_API_TIMEOUT_MS, GITHUB_DOWNLOAD_TIMEOUT_MS } = require('../utils/github_api')
 const { verifyManifestForTag } = require('./release_signature_service')
-const { allowMajorDowngradeForRun, assertMajorDowngradeAllowed } = require('./self_update_service')
+const { ReleaseIntegrityError } = require('./release_signature_service/release_assets')
+const { allowMajorDowngradeForRun, assertMajorDowngradeAllowed, assertNoAutomaticRollback } = require('./self_update_service')
 const { hostEnv } = require('../config')
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
@@ -152,8 +153,18 @@ async function fetchManifestAtTag(tag) {
     await verifyManifestBytes(tag, bytes)
 
     try {
-        return JSON.parse(bytes.toString('utf8'))
+        const manifest = JSON.parse(bytes.toString('utf8'))
+        const version = manifest && typeof manifest.platform_version === 'string'
+            ? manifest.platform_version.trim() : ''
+        if (!version || `v${version}` !== tag) {
+            throw new ReleaseIntegrityError(
+                `Release manifest served for ${tag} declares platform version ${JSON.stringify(version || null)};`
+                + ' refusing a manifest that belongs to a different release.'
+            )
+        }
+        return manifest
     } catch (err) {
+        if (err instanceof ReleaseIntegrityError) throw err
         throw new Error(`Release manifest for ${tag} is not valid JSON: ${err.message}`)
     }
 }
@@ -316,6 +327,7 @@ async function resolveInstallTarget(ref, {
     }
 
     assertMajorDowngradeAllowed(installedVersion, tag, allowMajorDowngrade)
+    assertNoAutomaticRollback(installedVersion, tag)
 
     return {
         kind: 'release',

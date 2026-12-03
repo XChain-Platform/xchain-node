@@ -57,6 +57,7 @@ describe('cli maybeSelfUpdateBeforeUpdate()', function () {
         expect(deps.manifest.resolveLatestReleaseTag.calledOnce).to.equal(true)
         const call = selfUpdate.selfUpdateAndReexec.firstCall.args[0]
         expect(call.tag).to.equal('v0.15.2')
+        expect(call.explicitRelease).to.equal(false)
         expect(call.childArgs).to.deep.equal(['update', 'all', 'all', 'all', 'v0.15.2'])
     })
 
@@ -70,6 +71,7 @@ describe('cli maybeSelfUpdateBeforeUpdate()', function () {
         expect(deps.manifest.resolveLatestReleaseTag.called).to.equal(false)
         const call = selfUpdate.selfUpdateAndReexec.firstCall.args[0]
         expect(call.tag).to.equal('v0.15.1')
+        expect(call.explicitRelease).to.equal(true)
         expect(call.childArgs).to.deep.equal(['update', 'xchain-hub', 'all', 'all', 'v0.15.1'])
     })
 

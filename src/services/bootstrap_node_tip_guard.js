@@ -234,8 +234,8 @@ async function readArchiveClaim(archivePath, target, deps) {
     try {
         const identity = (deps.compareArchiveIdentity || archiveMeta.compareArchiveIdentity)(parsed, target)
         if (identity && identity.status === 'mismatch') {
-            const fields = identity.mismatches.map((m) => `${m.field} ${m.archive}`).join(', ')
-            mismatch = `the archive's bootstrap.json declares ${fields} (unverified), not this ${target.module} ${target.coin}/${target.network} restore, ` +
+            const fields = identity.mismatches.map((m) => m.field).join(', ')
+            mismatch = `the archive's bootstrap.json declares a different ${fields} (unverified) than this ${target.module} ${target.coin}/${target.network} restore, ` +
                        `so its height is not compared with the coin node; the restore's signature and identity checks decide whether it is used`
         }
     } catch { /* an unreadable identity compares the height as before */ }

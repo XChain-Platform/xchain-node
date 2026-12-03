@@ -34,12 +34,20 @@ function reexecProgram(lockModule) {
 }
 
 function handoffDeps(parentRelease, childProgram, winGap, recordExit) {
+    const commit = 'a'.repeat(40)
     return {
         env: { ...process.env },
         logger: { log() {}, warn() {}, error() {} },
         currentVersion: () => '1.0.0',
         describeCarrier: async () => ({ isRepo: true, commit: 'c'.repeat(40), dirty: [] }),
-        execFile: async () => ({ stdout: '' }),
+        execFile: async (bin, args) => {
+            const key = bin === 'git' ? args.slice(2).join(' ') : bin
+            if (key.startsWith('cat-file -t')) return { stdout: 'tag\n' }
+            if (key.startsWith('cat-file tag')) return { stdout: `object ${commit}\ntype commit\ntag v9.9.9\n\nRelease\n` }
+            if (key.startsWith('rev-parse --verify')) return { stdout: `${commit}\n` }
+            if (key.startsWith(`show ${commit}:package.json`)) return { stdout: '{"version":"9.9.9"}\n' }
+            return { stdout: '' }
+        },
         verifyGitTagSignature: () => ({ fingerprint: 'F'.repeat(40) }),
         signatureCheckDisabled: () => false,
         spawn: (bin, argv, opts) => {

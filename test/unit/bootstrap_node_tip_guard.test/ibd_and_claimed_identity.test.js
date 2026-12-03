@@ -110,7 +110,8 @@ describe('BootstrapNodeTipGuard', function () {
                 const [field, value] = Object.entries(fields)[0]
                 expect(r.verdict, field).to.equal('unknown')
                 expect(r.refuse).to.equal(false)
-                expect(r.detail).to.include(`${field} ${value} (unverified)`)
+                expect(r.detail).to.include(`different ${field} (unverified)`)
+                expect(r.detail).to.not.include(String(value))
                 expect(node.called).to.equal(false)
                 expect(probe.called).to.equal(false)
             }

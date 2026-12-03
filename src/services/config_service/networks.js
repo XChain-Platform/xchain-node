@@ -287,6 +287,13 @@ function configureHubAccess(defaultValues) {
 function declareKeylessHubAccess(defaultValues) {
     if (defaultValues["HUB_API_KEY"] || defaultValues["HUB_ALLOW_UNAUTHENTICATED"] !== undefined) return
     const network = String(defaultValues["HUB_NETWORK"] || "").toLowerCase()
+    if (!network && deploymentHubNetworks.size === 0) {
+        warnHubConfigOnce("HUB_KEYLESS_UNKNOWN_NETWORK",
+            "WARNING: HUB_API_KEY is not set and the deployment network could not be determined, so keyless access " +
+            "was not declared. An omitted network includes mainnet. Set HUB_API_KEY, name a non-mainnet network, " +
+            "or explicitly export HUB_ALLOW_UNAUTHENTICATED=true for a truly private hub.")
+        return
+    }
     if (network === Network.MAINNET || deploymentHubNetworks.has(Network.MAINNET)) {
         warnHubConfigOnce("HUB_KEYLESS_MAINNET",
             "WARNING: HUB_API_KEY is not set for a mainnet hub, so keyless access was not declared. " +

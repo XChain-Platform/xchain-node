@@ -75,6 +75,7 @@ function hubApiKeySidecar() {
     // A node that never ran `validator init` must deploy exactly as before:
     // this path reads, it never mints.
     it('leaves a node with no generated key on its prior keyless declaration', async function () {
+        process.env.HUB_NETWORK = 'regtest'
         const { cs, files } = makeMemoryConfigService()
         const cfg = await cs.getDefaultConfig(HUB_MODULE_NAME, '', '')
         expect(cfg['HUB_API_KEY']).to.equal(undefined)

@@ -88,7 +88,7 @@ serviceSuite('resolveInstallTarget()', () => {
     it('resolves the latest release when no ref is given', async () => {
         stubs.axiosGet.onFirstCall().resolves({ data: { tag_name: 'v0.9.0' } })
         stubs.axiosGet.onSecondCall().resolves(contentsResponse(manifest({ 'xchain-vm': { tag: 'v0.9.0', commit: PIN_SHA } })))
-        const t = await svc.resolveInstallTarget(null)
+        const t = await svc.resolveInstallTarget(null, { installedVersion: '0.8.0' })
         expect(t.kind).to.equal('release')
         expect(t.tag).to.equal('v0.9.0')
         expect(t.resolvedFrom).to.equal('latest published release')

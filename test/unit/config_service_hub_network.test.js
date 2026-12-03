@@ -131,6 +131,13 @@ function registerHubNetworkResolutionCases() {
 }
 
 function registerMainnetKeylessCases() {
+    it('withholds keyless access when an install omits its all-networks argument', async function () {
+        runningCommand('install', 'all', 'bitcoin')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal(undefined)
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal(undefined)
+    })
+
     // The final deployment network controls the fail-closed mainnet posture even when
     // the network came from the command rather than the host environment.
     it('does not change the keyless declaration a mainnet install already got', async function () {

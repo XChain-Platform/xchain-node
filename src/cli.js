@@ -156,7 +156,8 @@ async function maybeSelfUpdateBeforeUpdate(args, deps = {}) {
     if (selfUpdate.selfUpdateDisabled()) return { moved: false, reason: 'disabled' }
 
     let tag = null
-    if (isReleaseRef(resolved.branch)) {
+    const explicitRelease = isReleaseRef(resolved.branch)
+    if (explicitRelease) {
         tag = resolved.branch.trim()
     } else if (!resolved.branch) {
         const target = await resolveUpdateTarget()
@@ -176,6 +177,7 @@ async function maybeSelfUpdateBeforeUpdate(args, deps = {}) {
     try {
         outcome = await selfUpdate.selfUpdateAndReexec({
             tag,
+            explicitRelease,
             childArgs: selfUpdate.explicitUpdateArgs(resolved, tag),
             deps: { ...(deps.selfUpdateDeps || {}), commandLock: release }
         })
