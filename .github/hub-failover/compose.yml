@@ -371,6 +371,8 @@ services:
       UTXO_TRACKER_URL: btc-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_DB_NAME: XChain_BTC_Regtest_Indexer
+      LTC_INDEXER_URL: http://ltc-indexer:3004
+      DOGE_INDEXER_URL: http://doge-indexer:3004
     ports:
       - "127.0.0.1:${BTC_INDEXER_HOST_PORT:-64205}:3004"
     healthcheck:
@@ -575,6 +577,8 @@ services:
       UTXO_TRACKER_URL: ltc-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_DB_NAME: XChain_LTC_Regtest_Indexer
+      BTC_INDEXER_URL: http://btc-indexer:3004
+      DOGE_INDEXER_URL: http://doge-indexer:3004
     ports:
       - "127.0.0.1:${LTC_INDEXER_HOST_PORT:-64214}:3004"
     healthcheck:
@@ -721,6 +725,8 @@ services:
       UTXO_TRACKER_URL: doge-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_DB_NAME: XChain_DOGE_Regtest_Indexer
+      BTC_INDEXER_URL: http://btc-indexer:3004
+      LTC_INDEXER_URL: http://ltc-indexer:3004
     ports:
       - "127.0.0.1:${DOGE_INDEXER_HOST_PORT:-64224}:3004"
     healthcheck:
