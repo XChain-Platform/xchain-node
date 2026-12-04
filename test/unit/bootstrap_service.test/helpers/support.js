@@ -47,14 +47,18 @@ function makeFileSystemStubs() {
     const fsStub = {
         existsSync:         sinon.stub().returns(false),
         mkdirSync:          sinon.stub(),
+        mkdtempSync:        sinon.stub().callsFake(prefix => `${prefix}test`),
+        chmodSync:          sinon.stub(),
+        statfsSync:         sinon.stub().returns({ bavail: Number.MAX_SAFE_INTEGER, bsize: 4096 }),
         rmSync:             sinon.stub(),
         accessSync:         sinon.stub(),
         createWriteStream:  sinon.stub().returns(fakeWriteStream),
         createReadStream:   sinon.stub().returns(fakeReadStream),
-        constants:          { W_OK: 2 },
+        constants:          { W_OK: 2, COPYFILE_EXCL: 1 },
         promises: {
             readdir:    sinon.stub().resolves(['file1.txt']),
             stat:       sinon.stub().resolves({ isFile: () => true, size: 1024 * 1024 }),
+            copyFile:   sinon.stub().resolves(),
             writeFile:  sinon.stub().resolves(),
             readFile:   sinon.stub().resolves('abc123  data.tar.gz\n'),
         }

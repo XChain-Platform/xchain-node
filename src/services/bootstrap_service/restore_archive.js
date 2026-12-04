@@ -33,7 +33,7 @@ let { getDatabaseContainerId, ensureDatabasePool, getExternalDbConfig, executeNa
 let databaseService = require('../database_service')
 const { dockerMariadbArgs, mariadbEnv } = require('../../utils/docker_mariadb')
 const { configuredDatabaseName } = require('../../utils/module_database_name')
-let { checkBootstrapSignature, ensureVerifiedInnerArchive } = require('./archive_signing')
+let { stageVerifiedArchive, ensureVerifiedInnerArchive } = require('./archive_signing')
 const { BootstrapIntegrityError } = require('./archive_signing')
 let { assessNodeTipForRestore } = require('../bootstrap_node_tip_guard')
 const trackerRestore = require('./tracker_restore')
@@ -53,7 +53,7 @@ function configureDependencies(dependencies) {
     ;({ stopContainer, startContainer, getContainerStopSettings } = dependencies.dockerService)
     databaseService = dependencies.databaseService
     ;({ getDatabaseContainerId, ensureDatabasePool, getExternalDbConfig, executeNativeMariaDbCommand } = databaseService)
-    ;({ checkBootstrapSignature, ensureVerifiedInnerArchive } = dependencies.archiveSigning)
+    ;({ stageVerifiedArchive, ensureVerifiedInnerArchive } = dependencies.archiveSigning)
     ;({ readBootstrapArchiveMeta, compareArchiveIdentity } = dependencies.archiveMeta)
     ;({ assessNodeTipForRestore } = dependencies.nodeTipGuard)
     ;({ startProgress, getWorkDir } = dependencies.workspace)
@@ -114,6 +114,20 @@ async function assertArchiveIdentity(archivePath, target) {
     }
 }
 
+async function inspectAndExtractArchive(coin, network, module, archivePath, workDir, options, innerName, checksumName) {
+    const staged = options.stagedArchive || await stageVerifiedArchive(archivePath, workDir)
+    try {
+        if (!options.stagedArchive) {
+            await assertArchiveIdentity(staged.stagedPath, { module, coin, network })
+        }
+        await ensureDatabasePool()
+        await assertNodeTipAllowsRestore(coin, network, module, staged.stagedPath, options.nodeTip)
+        return await ensureVerifiedInnerArchive(staged.stagedPath, workDir, innerName, checksumName)
+    } finally {
+        staged.cleanup()
+    }
+}
+
 async function restoreBootstrapUtxoTracker(coin, network, fileName, options) {
     const context = await prepareTrackerRestore(coin, network, fileName, options)
 
@@ -156,22 +170,10 @@ async function prepareTrackerRestore(coin, network, fileName, options) {
 
     if (!fs.existsSync(archivePath)) throw new Error(`Bootstrap file not found: ${archivePath}`)
 
-    // Supply-chain gate: the embedded data.sha256 below only detects transport
-    // corruption (it ships inside the same archive). Provenance comes from the
-    // detached signature checked here.
-    await checkBootstrapSignature(archivePath)
-    await assertArchiveIdentity(archivePath, { module: XChainService.XCHAIN_UTXO_TRACKER, coin, network })
-    // The guard resolves the node container through state, so the pool must be
-    // open before it runs or a missing connection would look like an unknown tip.
-    await ensureDatabasePool()
-    await assertNodeTipAllowsRestore(
-        coin, network, XChainService.XCHAIN_UTXO_TRACKER, archivePath, options.nodeTip
+    const innerArchive = await inspectAndExtractArchive(
+        coin, network, XChainService.XCHAIN_UTXO_TRACKER, archivePath, workDir, options,
+        'data.tar.gz', 'data.sha256'
     )
-
-    // Extract and verify the inner archive against the checksum that
-    // shipped inside the signature-verified outer archive (resumable, but the
-    // reused bytes are always re-bound to the verified archive; see the helper).
-    const innerArchive = await ensureVerifiedInnerArchive(archivePath, workDir, 'data.tar.gz', 'data.sha256')
 
     const containerId = await db.getModuleContainer(XChainService.XCHAIN_UTXO_TRACKER, coin, network)
     if (!containerId) {
@@ -228,19 +230,9 @@ async function prepareMariaRestore(coin, network, module, fileName, options) {
 
     if (!fs.existsSync(archivePath)) throw new Error(`Bootstrap file not found: ${archivePath}`)
 
-    // Supply-chain gate: the embedded dump.sha256 below only detects transport
-    // corruption (it ships inside the same archive). Provenance comes from the
-    // detached signature checked here.
-    await checkBootstrapSignature(archivePath)
-    await assertArchiveIdentity(archivePath, { module, coin, network })
-    // This also prepares state for the later strict service-container lookup.
-    await ensureDatabasePool()
-    await assertNodeTipAllowsRestore(coin, network, module, archivePath, options.nodeTip)
-
-    // Extract and verify the inner archive against the checksum that
-    // shipped inside the signature-verified outer archive (resumable, but the
-    // reused bytes are always re-bound to the verified archive; see the helper).
-    const innerArchive = await ensureVerifiedInnerArchive(archivePath, workDir, 'dump.sql.gz', 'dump.sha256')
+    const innerArchive = await inspectAndExtractArchive(
+        coin, network, module, archivePath, workDir, options, 'dump.sql.gz', 'dump.sha256'
+    )
 
     let dbContainerId = null
     let rootPassword  = null

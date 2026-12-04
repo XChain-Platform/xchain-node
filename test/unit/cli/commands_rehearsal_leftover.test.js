@@ -24,6 +24,7 @@ function fakeSpawn() {
 
 function loadHarness() {
     const calls = []
+    const archiveReads = []
     const execFile = function () {}
     execFile[promisify.custom] = async (file, args) => {
         calls.push({ file, args })
@@ -32,14 +33,21 @@ function loadHarness() {
     }
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-rehearsal-leftover-'))
     const innerArchive = path.join(workDir, 'dump.sql.gz')
+    const stagedPath = path.join(workDir, 'verified-copy.tgz')
     fs.writeFileSync(innerArchive, zlib.gzipSync('SELECT 1;'))
     const commands = proxyquire('../../../src/cli/commands', {
         'child_process': { execFile, spawn: fakeSpawn },
         '../services/bootstrap_service': {
-            getBootstrapFilesList: async () => ['archive.tar'], checkBootstrapSignature: async () => {},
-            ensureVerifiedInnerArchive: async () => innerArchive
+            getBootstrapFilesList: async () => ['archive.tar'],
+            stageVerifiedArchive: async () => ({ stagedPath, cleanup() {} }),
+            ensureVerifiedInnerArchive: async archive => {
+                archiveReads.push(archive)
+                return innerArchive
+            }
         },
-        '../services/bootstrap_service/restore_archive': { assertArchiveIdentity: async () => {} },
+        '../services/bootstrap_service/restore_archive': {
+            assertArchiveIdentity: async archive => archiveReads.push(archive)
+        },
         '../services/bootstrap_service/workspace': { getWorkDir: () => workDir },
         '../services/database_service': {
             getDatabaseContainerId: async () => 'db-cid', askMariadbRootPassword: async () => 'test-password'
@@ -49,7 +57,7 @@ function loadHarness() {
             getModuleDatabaseName: () => 'source_db'
         }
     })
-    return { calls, commands }
+    return { archiveReads, calls, commands, stagedPath }
 }
 
 describe('bootstrap restore rehearsal leftover recovery', function () {
@@ -63,5 +71,12 @@ describe('bootstrap restore rehearsal leftover recovery', function () {
         expect(preDrop).to.be.at.least(0)
         expect(create).to.be.greaterThan(preDrop)
         expect(finalDrop).to.be.greaterThan(create)
+    })
+
+    it('reads the staged archive during rehearsal checks', async function () {
+        const { archiveReads, commands, stagedPath } = loadHarness()
+
+        expect(await commands.rehearseBootstrapRestore('bitcoin', 'mainnet', {})).to.equal(true)
+        expect(archiveReads).to.deep.equal([stagedPath, stagedPath])
     })
 })

@@ -222,11 +222,11 @@ describe('BootstrapService', function () {
             setImmediate(finishDownload)
             expect(await promise).to.be.false
 
-            // The guard saw the downloaded archive's path, and nothing was
-            // dropped or reimported after it refused.
+            // The guard saw the private verified copy, and nothing was dropped
+            // or reimported after it refused.
             const call = stubs.nodeTipGuard.assessNodeTipForRestore.firstCall.args[0]
             expect(call).to.include({ coin: COIN, network: NETWORK, module: XChainService.XCHAIN_DECODER })
-            expect(call.archivePath).to.match(/xchain-decoder\/bootstrap\/latest\.tgz$/)
+            expect(call.archivePath).to.match(/\.verified-.*\/archive\.tgz$/)
             expect(stubs.spawn.called, 'no mariadb restore may be spawned').to.equal(false)
             expect(stubs.dockerService.stopContainer.called).to.equal(false)
 
@@ -271,6 +271,10 @@ describe('BootstrapService', function () {
             expect(await promise).to.be.true
             expect(stubs.spawn.called, 'the restore goes ahead').to.equal(true)
             expect(stubs.nodeTipGuard.assessNodeTipForRestore.calledOnce).to.equal(true)
+            const stagedPath = stubs.nodeTipGuard.assessNodeTipForRestore.firstCall.args[0].archivePath
+            const tarCalls = stubs.execFile.getCalls().filter(call => call.args[0] === 'tar')
+            expect(tarCalls).to.not.be.empty
+            expect(tarCalls.every(call => call.args[1].includes(stagedPath))).to.equal(true)
 
             const logs = captureLogs()
             try { bs.reportBootstrapOutcomes() } finally { logs.restore() }

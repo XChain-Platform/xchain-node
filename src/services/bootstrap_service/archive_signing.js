@@ -25,7 +25,7 @@ let execFileAsync         = promisify(execFile)
 
 let config = require('../../config')
 const { assertSafeArchiveMemberNames, redactSecrets } = require('../../utils/helpers')
-const { ensureDir } = require('./workspace')
+const { assertPathCapacity, ensureDir } = require('./workspace')
 const { getLogger } = require('../../observability/logger')
 let logger = getLogger()
 
@@ -131,13 +131,13 @@ async function verifyBootstrapSignature(archivePath, sigPath, publicKey) {
 
 // Policy gate run before any restore. Returns silently when the archive may
 // be used; throws when it must not be.
-async function checkBootstrapSignature(archivePath) {
+async function checkBootstrapSignature(archivePath, signaturePath) {
     // Fail closed by default. Opt out only with an explicit falsy value
     // (XCHAIN_NODE_REQUIRE_SIGNED_BOOTSTRAP=0/false/no); e.g. for a self-hosted
     // bootstrap source that publishes no signatures.
     const optOut        = /^(0|false|no)$/i.test(config.XCHAIN_NODE_REQUIRE_SIGNED_BOOTSTRAP)
     const requireSigned = !optOut
-    const sigPath       = archivePath + BOOTSTRAP_SIG_SUFFIX
+    const sigPath       = signaturePath || archivePath + BOOTSTRAP_SIG_SUFFIX
     const publicKey     = loadBootstrapPublicKey()
 
     if (publicKey && fs.existsSync(sigPath)) {
@@ -154,6 +154,55 @@ async function checkBootstrapSignature(archivePath) {
         throw new BootstrapIntegrityError(`Refusing unsigned bootstrap: ${missing}. Signed bootstraps are required by default; set XCHAIN_NODE_REQUIRE_SIGNED_BOOTSTRAP=0 to override.`)
     }
     logger.info(redactSecrets(`WARNING: restoring bootstrap WITHOUT signature verification (${missing}). Signature enforcement disabled via XCHAIN_NODE_REQUIRE_SIGNED_BOOTSTRAP=0; the embedded checksum only detects transport corruption, not tampering.`))
+}
+
+// Copy untrusted path-backed bytes into a private host directory before
+// verification. Later restore reads must use stagedPath so a writer cannot
+// replace the source after its signature has been checked.
+async function removeStaleVerifiedDirs(stageParent, workDir) {
+    const prefix = `${path.basename(workDir)}.verified-`
+    const entries = await fs.promises.readdir(stageParent, { withFileTypes: true })
+    for (const entry of entries) {
+        const name = typeof entry === 'string' ? entry : entry.name
+        const isDirectory = typeof entry === 'string' || entry.isDirectory()
+        if (!isDirectory || !name.startsWith(prefix) || name.length === prefix.length) continue
+        fs.rmSync(path.join(stageParent, name), { recursive: true, force: true })
+    }
+}
+
+async function stageVerifiedArchive(archivePath, workDir) {
+    const bootstrapDir = path.resolve(path.dirname(archivePath))
+    const stageParent  = path.resolve(path.dirname(workDir))
+    if (stageParent === bootstrapDir || stageParent.startsWith(bootstrapDir + path.sep)) {
+        throw new BootstrapIntegrityError('Refusing to stage a bootstrap inside its writable source directory')
+    }
+
+    ensureDir(stageParent)
+    await removeStaleVerifiedDirs(stageParent, workDir)
+    const sourceStat = await fs.promises.stat(archivePath)
+    if (typeof sourceStat.isFile === 'function' && !sourceStat.isFile()) {
+        throw new BootstrapIntegrityError(`Bootstrap archive is not a regular file: ${archivePath}`)
+    }
+    assertPathCapacity(stageParent, 2 * sourceStat.size, 'restore', 'verified archive copy and extraction (XCHAIN_NODE_TMP_DIR)')
+
+    const stagingDir = fs.mkdtempSync(`${workDir}.verified-`)
+    let cleaned = false
+    const cleanup = () => {
+        if (cleaned) return
+        cleaned = true
+        fs.rmSync(stagingDir, { recursive: true, force: true })
+    }
+    try {
+        fs.chmodSync(stagingDir, 0o700)
+        const stagedPath = path.join(stagingDir, 'archive.tgz')
+        await fs.promises.copyFile(archivePath, stagedPath, fs.constants.COPYFILE_EXCL)
+        fs.chmodSync(stagedPath, 0o600)
+        await checkBootstrapSignature(stagedPath, archivePath + BOOTSTRAP_SIG_SUFFIX)
+        return { stagedPath, cleanup }
+    } catch (err) {
+        cleanup()
+        throw err
+    }
 }
 
 // Sign the just-created archive when a publisher signing key is configured.
@@ -228,7 +277,12 @@ async function ensureVerifiedInnerArchive(archivePath, workDir, innerName, check
     if (fs.existsSync(workDir)) fs.rmSync(workDir, { recursive: true })
     ensureDir(workDir)
     logger.info('Extracting outer archive...')
-    await execFileAsync('tar', ['xzf', archivePath, '-C', workDir])
+    try {
+        await execFileAsync('tar', ['xzf', archivePath, '-C', workDir])
+    } catch (err) {
+        fs.rmSync(workDir, { recursive: true })
+        throw err
+    }
     if (!fs.existsSync(innerArchive)) {
         fs.rmSync(workDir, { recursive: true })
         throw new BootstrapIntegrityError(`Archive is malformed: missing ${innerName}`)
@@ -250,6 +304,7 @@ module.exports = {
     signBootstrapArchive,
     verifyBootstrapSignature,
     checkBootstrapSignature,
+    stageVerifiedArchive,
     maybeSignBootstrap,
     computeSha256,
     ensureVerifiedInnerArchive

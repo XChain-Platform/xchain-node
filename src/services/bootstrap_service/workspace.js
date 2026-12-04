@@ -222,6 +222,7 @@ module.exports = {
     buildDateTimeString,
     getWorkDir,
     assertBootstrapCapacity,
+    assertPathCapacity,
     ensureDir,
     ensureDirWritable,
     getBootstrapFilesList

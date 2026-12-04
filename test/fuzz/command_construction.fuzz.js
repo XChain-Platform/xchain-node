@@ -248,7 +248,19 @@ describe('Fuzz: Docker Command Construction', function () {
             const ms = loadModuleService(stubs)
             await ms.buildAndUp(XChainService.XCHAIN_DECODER, 'bitcoin', 'mainnet')
             const cmd = getCmd()
-            expect(cmd).to.include('-v /data/bitcoin/mainnet/xchain-decoder/bootstrap/:/bootstrap/xchain-decoder')
+            expect(cmd).to.not.include('/bootstrap/xchain-decoder')
+        })
+
+        it('decoder does not expose its host bootstrap directory', async function () {
+            const stubs = makeStubs({
+                'DECODER_PORT': 3002,
+                'DECODER_API_PORT': 3002,
+                'DECODER_BOOTSTRAP_VOLUME': '/data/bitcoin/mainnet/xchain-decoder/bootstrap/'
+            })
+            const getCmd = captureDockerRunCmd(stubs)
+            const ms = loadModuleService(stubs)
+            await ms.buildAndUp(XChainService.XCHAIN_DECODER, 'bitcoin', 'mainnet')
+            expect(getCmd()).to.not.include('/bootstrap/xchain-decoder')
         })
 
         it('utxo-tracker includes ulimit setting', async function () {

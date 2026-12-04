@@ -40,13 +40,17 @@ async function rehearsalArchive(coin, network, fileName, deps) {
     if (!files.includes(selected)) throw new Error(`Bootstrap '${selected}' not found`)
     const moduleConfig = await deps.getDefaultConfig(module, coin, network)
     const archivePath = deps.path.join(moduleConfig.INDEXER_BOOTSTRAP_VOLUME, selected)
-    await deps.bootstrap.checkBootstrapSignature(archivePath)
-    await deps.assertArchiveIdentity(archivePath, { module, coin, network })
     const workDir = deps.getWorkDir(coin, network, `${module}-rehearsal`)
-    const innerArchive = await deps.bootstrap.ensureVerifiedInnerArchive(
-        archivePath, workDir, 'dump.sql.gz', 'dump.sha256'
-    )
-    return { innerArchive, selected, workDir }
+    const staged = await deps.bootstrap.stageVerifiedArchive(archivePath, workDir)
+    try {
+        await deps.assertArchiveIdentity(staged.stagedPath, { module, coin, network })
+        const innerArchive = await deps.bootstrap.ensureVerifiedInnerArchive(
+            staged.stagedPath, workDir, 'dump.sql.gz', 'dump.sha256'
+        )
+        return { innerArchive, selected, workDir }
+    } finally {
+        staged.cleanup()
+    }
 }
 
 function showRowCount(stdout, table) {

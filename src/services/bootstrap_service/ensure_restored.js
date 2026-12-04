@@ -25,9 +25,10 @@ let { getDefaultConfig } = require('../config_service')
 let { assessNodeTipForRestore } = require('../bootstrap_node_tip_guard')
 const { redactSecrets } = require('../../utils/helpers')
 const { BOOTSTRAP_SIG_SUFFIX } = require('./archive_signing')
-let { checkBootstrapSignature } = require('./archive_signing')
+let { stageVerifiedArchive } = require('./archive_signing')
 let { restoreBootstrap, assertArchiveIdentity } = require('./restore_archive')
 let { downloadBootstrap } = require('./download')
+let { getWorkDir } = require('./workspace')
 const { getLogger } = require('../../observability/logger')
 let logger = getLogger()
 
@@ -37,9 +38,10 @@ function configureDependencies(dependencies) {
     ;({ XChainService } = config)
     ;({ getDefaultConfig } = dependencies.configService)
     ;({ assessNodeTipForRestore } = dependencies.nodeTipGuard)
-    ;({ checkBootstrapSignature } = dependencies.archiveSigning)
+    ;({ stageVerifiedArchive } = dependencies.archiveSigning)
     ;({ restoreBootstrap, assertArchiveIdentity } = dependencies.restoreArchive)
     ;({ downloadBootstrap } = dependencies.download)
+    ;({ getWorkDir } = dependencies.workspace)
     logger = dependencies.logger
 }
 
@@ -111,20 +113,20 @@ function reportBootstrapOutcomes() {
     }
 }
 
-// Compare the archive's end height with the coin node before a restore. The
-// guard never throws; a refusal comes back as { refuse: true, detail } and the
-// caller records it instead of restoring. Required late: the guard reaches the
-// state db and the health gate, which these ensure paths otherwise do not.
-async function assessNodeTipBeforeRestore(coin, network, module, archivePath) {
-    return assessNodeTipForRestore({ coin, network, module, archivePath })
-}
-
-// Verify the signature, then the identity it authenticates, before a refusal retires the archive: the refusal rests on
-// bootstrap.json. A tampered or mis-identified archive throws into the caller's catch, which records the failure and
-// KEEPS the archive, instead of being reported as node lag and deleted. Costs one hash pass, on the refuse branch only.
-async function verifyRefusedArchive(archivePath, target) {
-    await checkBootstrapSignature(archivePath)
-    await assertArchiveIdentity(archivePath, target)
+// Stage and authenticate the archive before comparing its end height with the
+// coin node. Return a verified refusal decision or throw on integrity failure.
+async function assessVerifiedNodeTipBeforeRestore(coin, network, module, archivePath) {
+    const target = { module, coin, network }
+    const workDir = getWorkDir(coin, network, `${module}-preflight`)
+    const staged = await stageVerifiedArchive(archivePath, workDir)
+    try {
+        await assertArchiveIdentity(staged.stagedPath, target)
+        const tip = await assessNodeTipForRestore({ coin, network, module, archivePath: staged.stagedPath })
+        return { staged, tip }
+    } catch (err) {
+        staged.cleanup()
+        throw err
+    }
 }
 
 // A restore that went ahead with the node still below the archive is reported
@@ -208,6 +210,23 @@ function forceBootstrapRequested() {
     return v !== undefined && v !== '' && v !== '0'
 }
 
+async function reportUtxoTrackerBootstrapFailure(err, archivePath) {
+    const reason  = redactSecrets(err.message)
+    const archive = archivePath ? reportKeptBootstrapArchive(archivePath, await statBootstrapArchiveBytes(archivePath)) : null
+    // Report a post-wipe abort as stopped because the store is incomplete.
+    if (err.postWipe) {
+        logger.info(
+            `WARNING: bootstrap auto-restore failed (${reason}) AFTER the LevelDB volume was wiped: ` +
+            `the tracker store is incomplete and its container was left stopped, not syncing.`
+        )
+        recordBootstrapOutcome(XChainService.XCHAIN_UTXO_TRACKER, 'wiped-left-down', reason, archive)
+        return false
+    }
+    logger.info(`WARNING: bootstrap auto-restore failed (${reason}): the tracker will sync from scratch`)
+    recordBootstrapOutcome(XChainService.XCHAIN_UTXO_TRACKER, 'failed', reason, archive)
+    return false
+}
+
 // On a FRESH utxo-tracker install, download the published bootstrap and restore
 // it. Best-effort: any failure (no bootstrap published, download/restore error)
 // logs a warning and returns so the install proceeds with a normal sync.
@@ -233,41 +252,31 @@ async function ensureBootstrapUtxoTracker(coin, network) {
             return false
         }
         archivePath = path.join(bootstrapDir, fileName)
-        const tip = await assessNodeTipBeforeRestore(coin, network, XChainService.XCHAIN_UTXO_TRACKER, archivePath)
+        const verified = await assessVerifiedNodeTipBeforeRestore(
+            coin, network, XChainService.XCHAIN_UTXO_TRACKER, archivePath
+        )
+        const { staged, tip } = verified
         if (tip.refuse) {
-            // The refusal rests on the archive's own bootstrap.json: verify signature and identity before
-            // announcing it or retiring the archive (see retireBootstrapArchive for why a verified one goes).
-            // A tampered archive throws into the catch, which keeps it and records the integrity failure.
-            await verifyRefusedArchive(archivePath, { module: XChainService.XCHAIN_UTXO_TRACKER, coin, network })
+            staged.cleanup()
             logger.info(`REFUSING the ${XChainService.XCHAIN_UTXO_TRACKER} bootstrap restore: ${tip.detail}.`)
             const bytes   = await statBootstrapArchiveBytes(archivePath)
             const archive = retireBootstrapArchive(archivePath, bytes, 'restore refused, node behind; a re-run downloads a fresh copy anyway')
             recordBootstrapOutcome(XChainService.XCHAIN_UTXO_TRACKER, 'node-behind', tip.detail, archive)
             return false
         }
-        await restoreBootstrap(coin, network, XChainService.XCHAIN_UTXO_TRACKER, fileName, { nodeTip: tip })
+        try {
+            await restoreBootstrap(coin, network, XChainService.XCHAIN_UTXO_TRACKER, fileName,
+                { nodeTip: tip, stagedArchive: staged })
+        } finally {
+            staged.cleanup()
+        }
         logger.info('Bootstrap installed; tracker will continue from the bootstrap height')
         const bytes   = await statBootstrapArchiveBytes(archivePath)
         const archive = retireBootstrapArchive(archivePath, bytes)
         recordRestoredOutcome(XChainService.XCHAIN_UTXO_TRACKER, tip, archive, coin, network)
         return true
     } catch (err) {
-        const reason  = redactSecrets(err.message)
-        const archive = archivePath ? reportKeptBootstrapArchive(archivePath, await statBootstrapArchiveBytes(archivePath)) : null
-        // A post-wipe abort did NOT leave a scratch-syncing tracker: the store was
-        // emptied and the container was left stopped, so the
-        // "will sync from scratch" wording described a state that is not on disk.
-        if (err.postWipe) {
-            logger.info(
-                `WARNING: bootstrap auto-restore failed (${reason}) AFTER the LevelDB volume was wiped: ` +
-                `the tracker store is incomplete and its container was left stopped, not syncing.`
-            )
-            recordBootstrapOutcome(XChainService.XCHAIN_UTXO_TRACKER, 'wiped-left-down', reason, archive)
-            return false
-        }
-        logger.info(`WARNING: bootstrap auto-restore failed (${reason}): the tracker will sync from scratch`)
-        recordBootstrapOutcome(XChainService.XCHAIN_UTXO_TRACKER, 'failed', reason, archive)
-        return false
+        return reportUtxoTrackerBootstrapFailure(err, archivePath)
     }
 }
 
@@ -312,19 +321,20 @@ async function ensureBootstrapMariaDb(coin, network, module) {
             return false
         }
         archivePath = path.join(bootstrapDir, fileName)
-        const tip = await assessNodeTipBeforeRestore(coin, network, module, archivePath)
+        const { staged, tip } = await assessVerifiedNodeTipBeforeRestore(coin, network, module, archivePath)
         if (tip.refuse) {
-            // The refusal rests on the archive's own bootstrap.json: verify signature and identity before
-            // announcing it or retiring the archive (see retireBootstrapArchive for why a verified one goes).
-            // A tampered archive throws into the catch, which keeps it and records the integrity failure.
-            await verifyRefusedArchive(archivePath, { module, coin, network })
+            staged.cleanup()
             logger.info(`REFUSING the ${module} bootstrap restore: ${tip.detail}.`)
             const bytes   = await statBootstrapArchiveBytes(archivePath)
             const archive = retireBootstrapArchive(archivePath, bytes, 'restore refused, node behind; a re-run downloads a fresh copy anyway')
             recordBootstrapOutcome(module, 'node-behind', tip.detail, archive, coin, network)
             return false
         }
-        await restoreBootstrap(coin, network, module, fileName, { nodeTip: tip })
+        try {
+            await restoreBootstrap(coin, network, module, fileName, { nodeTip: tip, stagedArchive: staged })
+        } finally {
+            staged.cleanup()
+        }
         logger.info('Bootstrap installed; the service will continue from the bootstrap height')
         const bytes   = await statBootstrapArchiveBytes(archivePath)
         const archive = retireBootstrapArchive(archivePath, bytes)
