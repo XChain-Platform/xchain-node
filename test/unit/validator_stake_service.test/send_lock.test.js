@@ -102,6 +102,7 @@ function runDeps(sdk, command) {
         makeSdk:  () => sdk,
         sdk:      {},
         log:      () => {},
+        signKeyProof: () => 'cd'.repeat(64),
         sendLock: validatorSendLock(command, { acquireCommandLock, config: {} })
     }
 }
@@ -123,6 +124,7 @@ function changingIdentityDeps(sdk, command, change) {
         }),
         makeSdk: () => sdk,
         sdk: {},
+        signKeyProof: () => 'cd'.repeat(64),
         log: () => {},
         sendLock: validatorSendLock(command, { acquireCommandLock, config: {} })
     }

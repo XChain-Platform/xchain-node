@@ -68,6 +68,14 @@ function stakeCoin(coins) {
     return COIN_BY_FULL_NAME[String(coins.stake).split('-')[0]] || null
 }
 
+// Compare every row holding the key with the exact address that will send the STAKE.
+function holdingOwnership(rows, address) {
+    const ownerUnknown = rows.some(r => r.source === undefined || r.source === null || r.source === '')
+    const owners = [...new Set(rows.filter(r => r && r.source !== undefined && r.source !== null && r.source !== '')
+        .map(r => String(r.source)))].filter(owner => owner !== String(address))
+    return { heldByOther: ownerUnknown || owners.length > 0, ownerUnknown, owners }
+}
+
 // An empty deactivation_block is a row no UNSTAKE, REVOKE or eviction has touched.
 function isUndeactivated(row) {
     return row.deactivation_block === null || row.deactivation_block === undefined || row.deactivation_block === ''
@@ -249,7 +257,7 @@ async function judgeStakeRows(rows, { network, coins, cooldownBlocks, tip }) {
  * key, `delegated` the delegation rows holding it; each *Unknown is the
  * message of a read that failed, never a silent "free".
  */
-async function readKeyHolders(sdk, pubkey, { network, coins, cooldownBlocks }) {
+async function readKeyHolders(sdk, pubkey, { network, coins, cooldownBlocks, address }) {
     const tip = tipOnce(sdk, coins)
     const out = { existing: null, stakeJudgement: null, existingUnknown: null, delegated: null, delegationUnknown: null }
     try {
@@ -261,6 +269,7 @@ async function readKeyHolders(sdk, pubkey, { network, coins, cooldownBlocks }) {
             if (judged.holding.length) {
                 out.stakeJudgement = judged
                 out.existing = judged.holding.reduce((a, b) => (Number(b.action_index) > Number(a.action_index) ? b : a))
+                out.holderOwnership = holdingOwnership(judged.holding, address)
             }
         }
     } catch (e) {
@@ -276,12 +285,18 @@ async function readKeyHolders(sdk, pubkey, { network, coins, cooldownBlocks }) {
         }
         const holding = delegationRowsHoldingKey(rows, landBlock)
         if (tipError === null) {
-            if (holding.length) out.delegated = holding
+            if (holding.length) {
+                out.delegated = holding
+                out.holderOwnership = holdingOwnership(holding, address)
+            }
         } else {
             // Without the tip a revoked row cannot be told from a live one, so only a row with no
             // deactivation block is known to hold the key; otherwise the answer is unknown, not "revoke it".
             const certain = holding.filter(isUndeactivated)
-            if (certain.length) out.delegated = certain
+            if (certain.length) {
+                out.delegated = certain
+                out.holderOwnership = holdingOwnership(certain, address)
+            }
             else out.delegationUnknown = 'a revoked delegation is on file but the chain tip could not be read (' +
                 tipError + '), so it is not known whether it still holds the key'
         }
@@ -296,6 +311,8 @@ module.exports = {
     stakeKeyReuseHeight,
     stakeRowsHoldingKey,
     delegationRowsHoldingKey,
+    holdingOwnership,
+    stakeCoin,
     isUndeactivated,
     amountUnits,
     fromUnits,

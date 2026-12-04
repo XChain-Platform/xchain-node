@@ -28,10 +28,9 @@
  * Nothing here prints a WIF. The wallet file is 0600 and the key goes from
  * that file into the SDK session and nowhere else.
  ********************************************************************/
-
 const {
     getValidatorSettings, readWallets, publicWalletInfo, promptSecret, loadSdk,
-    COIN_NETWORKS, WALLETS_FILE
+    COIN_NETWORKS, WALLETS_FILE, signValidatorKeyProof
 } = require('./validator_service')
 const { getCoinConfigByFullName } = require('../coins')
 const config = require('../config');
@@ -42,6 +41,7 @@ const { readTokenRow } = require('./validator_stake_service/token_balance_read')
 const { entity, nativeBalance } = require('./validator_stake_service/address_balance_read')
 const { readMintState, overAddressCap, supplyHeadroomReason } = require('./validator_stake_service/mint_rules')
 const { haltRefusal } = require('./validator_stake_service/spend_halt')
+const INSTALLED_SDK_VERSION = require('@dankest-llc/xchain-sdk/package.json').version
 const STAKE_TICK = 'XCHAIN'
 // One stake that clears every capability floor at once. The highest is the hub's llm attestation
 // provider floor (min_stake_xchain in xchain-hub/src/validators/provider_registry/defaults.js), not the
@@ -208,7 +208,7 @@ async function readChainState(sdk, address, pubkey, keyCtx) {
     // an answer. The set is read page by page to the end (readValidatorSet), and
     // a truncated read throws into the same catch rather than reading as absent.
     // readKeyHolders also applies the reuse gate and reads the key's delegations.
-    const holders = await readKeyHolders(sdk, pubkey, keyCtx)
+    const holders = await readKeyHolders(sdk, pubkey, { ...keyCtx, address })
     // Read whether the stake address put itself to sleep: the indexer rejects its MINTs and STAKE then.
     const sleepState = await readSleepState(sdk, address, keyCtx.coins)
 
@@ -367,8 +367,10 @@ function openValidatorSession(opts, deps) {
     const info    = publicWalletInfo(wallets)
     const openedStakeAddress = stakeAddressFor(wallets)
 
-    const { XChainSDK } = deps.sdk || loadSdk()
+    const loadedSdk = deps.sdk || loadSdk()
+    const { XChainSDK } = loadedSdk
     const sdk = deps.makeSdk ? deps.makeSdk(coins.stake) : new XChainSDK({ network: coins.stake })
+    const sdkVersion = deps.sdkVersion || sdk.version || (!deps.sdk ? INSTALLED_SDK_VERSION : 'unknown')
     const session = sdk.session(wif, { waitForIndexer: true })
     if (info && info.stakeAddress && session.address !== info.stakeAddress) {
         throw fail('the stake WIF controls ' + session.address + ', not the ' + info.stakeAddress +
@@ -383,7 +385,11 @@ function openValidatorSession(opts, deps) {
             throw identityChanged('stake address', openedStakeAddress, currentStakeAddress)
         }
     }
-    return { settings, network, coins, pubkey, sdk, session, address: session.address, assertIdentityUnchanged }
+    const signKeyProof = deps.signKeyProof || (fields => signValidatorKeyProof(fields, pubkey))
+    return {
+        settings, network, coins, pubkey, sdk, sdkVersion: sdkVersion || 'unknown', session,
+        address: session.address, assertIdentityUnchanged, signKeyProof
+    }
 }
 
 const { createStakeValidator } = require('./validator_stake_service/stake_operations')

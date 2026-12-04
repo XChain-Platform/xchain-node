@@ -157,6 +157,7 @@ function run(opts, chain) {
         wallets: { NETWORK: 'testnet', STAKE_ADDRESS: ADDRESS, STAKE_WIF_SECRET: 'cFakeWif' },
         makeSdk: () => sdk,
         sdk: { XChainSDK: function () { throw new Error('makeSdk should be used') } },
+        signKeyProof: () => 'cd'.repeat(64),
         log: () => {}
     }
     return stakeValidator(opts, deps).then(result => ({ result, calls }))
