@@ -17,10 +17,8 @@ dockerSuite('xchain-decoder Docker run command', function (fixture) {
 
     it('includes database env vars and bootstrap volume', async function () {
         const { env, capture, makeBuildAndUp } = fixture()
-        // DECODER_DB_PASS is generated per install unless the config file
-        // carries it (test/unit/config_service.test/database_credentials.test.js);
-        // seed it so the value asserted below is fixed.
-        env.writeConfigFile('bitcoin-mainnet', 'DECODER_DB_PASS=xchain-password\n')
+        // Let the config service mint the install-specific decoder secret.
+        env.writeConfigFile('bitcoin-mainnet', '')
         env.createFakeModule('xchain-decoder')
 
         const { ModuleService } = makeBuildAndUp()
@@ -40,16 +38,26 @@ dockerSuite('xchain-decoder Docker run command', function (fixture) {
         expect(runCmd).to.not.include('DECODER_DB_NAME=XChain_BTC_Mainnet_Decoder')
         expect(runCmd).to.not.include('DECODER_DB_HOST=mariadb')
         expect(runCmd).to.not.include('DECODER_DB_USER=xchain_decoder_bitcoin_mainnet')
-        expect(runCmd).to.not.include('DECODER_DB_PASS=xchain-password')
+        expect(runCmd).to.not.include('DECODER_DB_PASS=')
         expect(runEnv.DECODER_DB_NAME).to.equal('XChain_BTC_Mainnet_Decoder')
         expect(runEnv.DECODER_DB_HOST).to.equal('mariadb')
         expect(runEnv.DECODER_DB_USER).to.equal('xchain_decoder_bitcoin_mainnet')
-        expect(runEnv.DECODER_DB_PASS).to.equal('xchain-password')
+        expect(runEnv.DECODER_DB_PASS).to.be.a('string').and.not.equal('')
+        expect(runCmd).to.not.include(runEnv.DECODER_DB_PASS)
         expect(runCmd).to.include('-p 3002:3002')
+        expect(runCmd).to.not.include(':/bootstrap/xchain-decoder')
+    })
 
-        // Bootstrap volume mount
-        expect(runCmd).to.include('-v ')
-        expect(runCmd).to.include(':/bootstrap/xchain-decoder')
+    it('does not expose the host bootstrap directory', async function () {
+        const { env, capture, makeBuildAndUp } = fixture()
+        env.writeConfigFile('bitcoin-mainnet', '')
+        env.createFakeModule('xchain-decoder')
+
+        const { ModuleService } = makeBuildAndUp()
+        await ModuleService.buildAndUp('xchain-decoder', 'bitcoin', 'mainnet', null, true)
+
+        const runCmd = capture.findCommands(/docker run/)[0].command
+        expect(runCmd).to.not.include(':/bootstrap/xchain-decoder')
     })
 })
 

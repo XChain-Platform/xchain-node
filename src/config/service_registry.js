@@ -125,8 +125,7 @@ const SERVICE_REGISTRY = {
     },
     [XChainService.XCHAIN_DECODER]: {
         docker: {
-            ports:   [{ host: 'DECODER_PORT', container: 'DECODER_API_PORT', movable: true }],
-            volumes: [{ hostKey: 'DECODER_BOOTSTRAP_VOLUME', container: '/bootstrap/xchain-decoder' }]
+            ports: [{ host: 'DECODER_PORT', container: 'DECODER_API_PORT', movable: true }]
         },
         hubConfig: {
             fields: {

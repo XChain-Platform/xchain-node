@@ -28,7 +28,11 @@ function makeNodeServiceStubs(overrides = {}) {
         writeFileSync:     sinon.stub(),
         readFileSync:      sinon.stub().returns('rpcuser=old\nrpcpassword=old\n'),
         mkdirSync:         sinon.stub(),
+        mkdtempSync:       sinon.stub().returns('/crypto_nodes/bitcoin/.bitcoin-verified-test'),
+        chmodSync:         sinon.stub(),
         copyFileSync:      sinon.stub(),
+        constants:         { COPYFILE_EXCL: 1 },
+        promises:          { copyFile: sinon.stub().resolves() },
         // ensureHostDir lstats before mkdir; default: path absent.
         lstatSync:         sinon.stub().throws(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
     }

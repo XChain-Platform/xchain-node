@@ -102,41 +102,123 @@ describe('healthcheckCommand() failure output', function () {
     })
 })
 
-// A stand-in wget in a temp directory records the arguments it receives, so the test sees
-// exactly what the container's shell handed the real one. It exits as told by WGET_EXIT.
-function installFakeWget() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-node-fake-wget-'))
+// Records every argument the shell hands stand-in wget, node and printf (printf only when run as a
+// program instead of the builtin). Wget exits as WGET_EXIT says; node and printf then run the real one.
+function installArgvRecorders() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-node-probe-argv-'))
     const argsFile = path.join(dir, 'args')
-    fs.writeFileSync(path.join(dir, 'wget'), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$FAKE_WGET_ARGS"\nexit "${WGET_EXIT:-0}"\n', { mode: 0o755 })
-    const probeEnv = extra => ({ PATH: dir + path.delimiter + process.env.PATH, FAKE_WGET_ARGS: argsFile, ...extra })
-    const received = () => fs.readFileSync(argsFile, 'utf8').split('\n')
+    const record = '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$PROBE_ARGS"\n'
+    fs.writeFileSync(path.join(dir, 'wget'), record + 'exit "${WGET_EXIT:-0}"\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(dir, 'node'), record + 'exec \'' + process.execPath + '\' "$@"\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(dir, 'printf'), '#!/bin/sh\necho "printf $*" >> "$PROBE_ARGS"\nexec /usr/bin/printf "$@"\n', { mode: 0o755 })
+    const probeEnv = extra => ({ PATH: dir + path.delimiter + process.env.PATH, PROBE_ARGS: argsFile, ...extra })
+    const received = () => fs.existsSync(argsFile) ? fs.readFileSync(argsFile, 'utf8').split('\n') : []
     return { dir, probeEnv, received }
 }
 
-describe('healthcheckCommand() API key', function () {
-    let fake
-    beforeEach(function () { fake = installFakeWget() })
+// Serves the probe with the status statusFor picks and records each request's key and body.
+async function withKeyedServer(statusFor, run) {
+    const seen = []
+    const server = http.createServer(async (request, response) => {
+        const body = await readBody(request)
+        seen.push({ method: request.method, key: request.headers['x-api-key'], type: request.headers['content-type'], body })
+        response.writeHead(statusFor(request))
+        response.end('{"status":"checked"}')
+    })
+    await listen(server)
+    try {
+        return await run(`http://127.0.0.1:${server.address().port}`, seen)
+    } finally {
+        await close(server)
+    }
+}
+
+const KEY = 'k e"y$x'
+const probe = () => healthcheckCommand({ url: 'http://localhost:3001/status', timeoutSeconds: 5, authEnv: 'API_KEY' })
+const keyed = (url, extra) => healthcheckCommand({ url, timeoutSeconds: 5, authEnv: 'API_KEY', ...extra })
+const acceptsKey = request => request.headers['x-api-key'] === KEY ? 200 : 401
+let fake
+
+// Record each probe process argv in a throwaway bin directory for every test in the block.
+function useArgvRecorders() {
+    beforeEach(function () { fake = installArgvRecorders() })
     afterEach(function () { fs.rmSync(fake.dir, { recursive: true, force: true }) })
+}
 
-    const KEY = 'k e"y$x'
-    const probe = () => healthcheckCommand({ url: 'http://localhost:3001/status', timeoutSeconds: 5, authEnv: 'API_KEY' })
+describe('healthcheckCommand() API key', function () {
+    useArgvRecorders()
 
-    it('hands wget the container\'s key as one x-api-key header', async function () {
-        const result = await runCommand(probe(), fake.probeEnv({ API_KEY: KEY }))
-        expect(result.code).to.equal(0)
-        expect(fake.received()).to.include('--header=x-api-key: ' + KEY)
-        expect(fake.received()).to.include('http://localhost:3001/status')
+    it('keeps the container\'s key out of every probe process argv', async function () {
+        await withKeyedServer(acceptsKey, async (base, seen) => {
+            const result = await runCommand(keyed(`${base}/status`), fake.probeEnv({ API_KEY: KEY }))
+            expect(fake.received()).to.include(`${base}/status`)
+            expect(fake.received().filter(arg => arg.includes(KEY) || arg.includes('x-api-key: '))).to.deep.equal([])
+            expect(result.code).to.equal(0)
+            expect(seen.map(request => request.key)).to.deep.equal([KEY])
+        })
+    })
+
+    it('fails a keyed probe with the HTTP status on a 503 or a rejected key', async function () {
+        await withKeyedServer(request => request.headers['x-api-key'] === KEY ? 503 : 401, async base => {
+            const degraded = await runCommand(keyed(`${base}/status`), fake.probeEnv({ API_KEY: KEY }))
+            expect(degraded.code).to.equal(1)
+            expect(degraded.stdout).to.contain('health probe failed: HTTP 503')
+            const rejected = await runCommand(keyed(`${base}/status`), fake.probeEnv({ API_KEY: 'stale' }))
+            expect(rejected.code).to.equal(1)
+            expect(rejected.stdout).to.contain('health probe failed: HTTP 401')
+        })
+    })
+
+    it('sends a keyed JSON-RPC health POST with the key off argv', async function () {
+        const postData = '{"jsonrpc":"2.0","method":"health","id":1}'
+        await withKeyedServer(acceptsKey, async (base, seen) => {
+            const result = await runCommand(keyed(`${base}/`, { postData }), fake.probeEnv({ API_KEY: KEY }))
+            expect(result.code).to.equal(0)
+            expect(seen).to.have.length(1)
+            expect(seen[0]).to.include({ method: 'POST', key: KEY, type: 'application/json' })
+            expect(JSON.parse(seen[0].body).method).to.equal('health')
+            expect(fake.received().filter(arg => arg.includes(KEY))).to.deep.equal([])
+        })
+    })
+
+    it('masks a malformed key in the failure line the health log keeps', async function () {
+        const result = await runCommand(keyed('http://127.0.0.1:9/status'), fake.probeEnv({ API_KEY: 'sec\nret-zq' }))
+        expect(result.code).to.equal(1)
+        expect(result.stdout).to.contain('health probe failed:')
+        expect(result.stdout).to.contain('[redacted]')
+        expect(result.stdout).to.not.contain('ret-zq')
+    })
+
+})
+
+describe('healthcheckCommand() API key', function () {
+    useArgvRecorders()
+
+    it('fails a keyed probe that outlives its timeout', async function () {
+        const server = http.createServer(() => {})
+        await listen(server)
+        try {
+            const command = healthcheckCommand({ url: `http://127.0.0.1:${server.address().port}/status`, timeoutSeconds: 1, authEnv: 'API_KEY' })
+            const result = await runCommand(command, fake.probeEnv({ API_KEY: KEY }))
+            expect(result.code).to.equal(1)
+            expect(result.stdout).to.contain('health probe failed:')
+        } finally {
+            server.closeAllConnections()
+            await close(server)
+        }
     })
 
     it('sends no key header when the container has none', async function () {
-        const result = await runCommand(probe(), fake.probeEnv({}))
-        expect(result.code).to.equal(0)
-        expect(fake.received().filter(a => a.includes('x-api-key'))).to.deep.equal([])
+        await withKeyedServer(() => 200, async (base, seen) => {
+            const result = await runCommand(keyed(`${base}/status`), fake.probeEnv({}))
+            expect(result.code).to.equal(0)
+            expect(seen.map(request => request.key)).to.deep.equal([undefined])
+        })
     })
 
     it('keeps the key out of the command text', function () {
         expect(probe()).to.not.contain(KEY)
-        expect(probe()).to.contain('${API_KEY:+--header=')
+        expect(probe()).to.contain('printf %s "$API_KEY" | node -e ')
     })
 
     it('sends the key from the node fallback too, so a failed probe is diagnosed with the same request', async function () {
@@ -179,7 +261,8 @@ describe('healthcheckCommand() API key option and descriptor', function () {
             const args = ms.buildHealthcheckArgs(module, env)
             return args[args.indexOf('--health-cmd') + 1]
         }
-        expect(cmd('xchain-encoder', { ENCODER_API_PORT: '3001' })).to.contain('${API_KEY:+--header="x-api-key: $API_KEY"}')
+        expect(cmd('xchain-encoder', { ENCODER_API_PORT: '3001' })).to.contain('printf %s "$API_KEY" | node -e ')
+        expect(cmd('xchain-encoder', { ENCODER_API_PORT: '3001' })).to.not.contain('wget')
         expect(cmd('xchain-decoder', { DECODER_API_PORT: '3002' })).to.not.contain('x-api-key')
         expect(cmd('xchain-utxo-tracker', { UTXO_TRACKER_API_PORT: '3003' })).to.not.contain('x-api-key')
     })

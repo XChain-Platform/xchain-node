@@ -59,7 +59,10 @@ describe('BootstrapService restore node tip guard', function () {
         expect(err.message).to.match(/Nothing was stopped, wiped, or deleted/)
         expect(stubs.databaseService.ensureDatabasePool.calledBefore(stubs.nodeTipGuard.assessNodeTipForRestore)).to.equal(true)
         expect(stubs.dockerService.stopContainer.called).to.equal(false)
-        expect(stubs.fs.rmSync.called).to.equal(false)
+        expect(stubs.fs.rmSync.calledOnce).to.equal(true)
+        const [cleanupPath, cleanupOptions] = stubs.fs.rmSync.firstCall.args
+        expect(cleanupPath).to.match(/\.verified-test$/)
+        expect(cleanupOptions).to.deep.equal({ recursive: true, force: true })
         expect(destructiveCall(stubs)).to.equal(undefined)
     })
 

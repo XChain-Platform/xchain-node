@@ -46,8 +46,8 @@ describe("NodeService: getCryptoNode()", function () {
 
         Object.defineProperty(process, 'arch', { value: origArch, configurable: true })
 
-        // node version >= 14.14 so rmSync must have been called
-        expect(stubs.fs.rmSync.calledOnce).to.be.true
+        // node version >= 14.14 so the prior installation must be removed.
+        expect(stubs.fs.rmSync.calledWith('/crypto_nodes/bitcoin/bitcoin')).to.be.true
     })
 })
 
@@ -113,6 +113,28 @@ describe("NodeService: getCryptoNode()", function () {
         expect(arch).to.equal('x86_64')
         expect(stubs.gitHubDownloader.verifyFileHash.calledBefore(stubs.decompressTarGz)).to.be.true
     })
+
+    it('verifies and decompresses the same private staged tarball', async function () {
+        const stubs = makeNodeServiceStubs()
+        stubs.https = makeFakeHttps(stubs)
+        const origArch = process.arch
+        Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+
+        try {
+            await loadNodeService(stubs).getCryptoNode('bitcoin', 'mainnet', 'v28.1')
+        } finally {
+            Object.defineProperty(process, 'arch', { value: origArch, configurable: true })
+        }
+
+        const verifiedPath = stubs.gitHubDownloader.verifyFileHash.firstCall.args[0]
+        const extractedPath = stubs.decompressTarGz.firstCall.args[0]
+        expect(verifiedPath).to.equal('/crypto_nodes/bitcoin/.bitcoin-verified-test/bitcoin.tar.gz')
+        expect(extractedPath).to.equal(verifiedPath)
+        expect(verifiedPath).to.not.equal('/crypto_nodes/bitcoin/bitcoin28.1.tar.gz')
+    })
+})
+
+describe("NodeService: getCryptoNode()", function () {
 
     it('rejects (and never decompresses) when the bitcoin tarball hash mismatches', async function () {
         const stubs = makeNodeServiceStubs()
