@@ -111,9 +111,17 @@ describe('ConfigService managed hub failover environment', function () {
         const explorerConfig = await service.getDefaultConfig(EXPLORER_MODULE_NAME, null, null)
 
         expect(hubConfig.HUB_PUBLIC_API_URL).to.equal('https://public-hub.example')
-        expect(hubConfig).not.to.have.property('HUB_FEED_API_KEY')
+        expect(hubConfig.HUB_FEED_API_KEY).to.equal('hub-feed-key-fixture')
         expect(explorerConfig).not.to.have.property('HUB_FEED_API_KEY')
         expect(explorerConfig).not.to.have.property('HUB_PUBLIC_API_URL')
+    })
+
+    it('passes the feed credential to a managed hub', async function () {
+        process.env.HUB_FEED_API_KEY = 'hub-feed-key-fixture'
+        const hubConfig = await makeServiceWithConfig('').getDefaultConfig(
+            HUB_MODULE_NAME, null, null)
+
+        expect(hubConfig.HUB_FEED_API_KEY).to.equal('hub-feed-key-fixture')
     })
 
     it('treats empty failover environment values as unset', async function () {

@@ -127,7 +127,7 @@ async function composeColocatedIndexerUrls(defaultValues, network, registeredSta
 }
 
 const HUB_PASSTHROUGH_VARS = [
-    "HUB_API_KEY",
+    "HUB_API_KEY", "HUB_FEED_API_KEY",
     "BTC_INDEXER_URL", "LTC_INDEXER_URL", "DOGE_INDEXER_URL",
     "BTC_INDEXER_API_KEY", "LTC_INDEXER_API_KEY", "DOGE_INDEXER_API_KEY",
     "CHECKPOINT_ENABLED", "CHECKPOINT_INTERVAL_BLOCKS", "CHECKPOINT_CONFIRMATIONS",
@@ -169,8 +169,8 @@ const HUB_PASSTHROUGH_VARS = [
 // getblockhashes, DOGE_* configures the ANCHOR/price publisher signer, XDEX_* are single-validator/regtest seams.
 // Only set values are injected, so unset host env leaves the hub's own defaults untouched.
 
-// HUB_API_KEY gates the hub's consensus-affecting write methods. From host env (.env) so
-// it survives `update`; unset leaves the hub keyless.
+// HUB_API_KEY gates the hub's consensus-affecting write methods. HUB_FEED_API_KEY is the
+// only credential its outbound peer catch-up sends. Both survive `update` from host env.
 
 // ANCHOR_CHUNK_RETRY_MS must outlast the utxo-tracker mempool poll (60s on mainnet) or
 // back-to-back same-wallet anchor broadcasts exhaust their retries on a stale UTXO view.
