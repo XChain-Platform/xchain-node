@@ -133,15 +133,20 @@ async function withKeyedServer(statusFor, run) {
     }
 }
 
-describe('healthcheckCommand() API key', function () {
-    let fake
+const KEY = 'k e"y$x'
+const probe = () => healthcheckCommand({ url: 'http://localhost:3001/status', timeoutSeconds: 5, authEnv: 'API_KEY' })
+const keyed = (url, extra) => healthcheckCommand({ url, timeoutSeconds: 5, authEnv: 'API_KEY', ...extra })
+const acceptsKey = request => request.headers['x-api-key'] === KEY ? 200 : 401
+let fake
+
+// Record each probe process argv in a throwaway bin directory for every test in the block.
+function useArgvRecorders() {
     beforeEach(function () { fake = installArgvRecorders() })
     afterEach(function () { fs.rmSync(fake.dir, { recursive: true, force: true }) })
+}
 
-    const KEY = 'k e"y$x'
-    const probe = () => healthcheckCommand({ url: 'http://localhost:3001/status', timeoutSeconds: 5, authEnv: 'API_KEY' })
-    const keyed = (url, extra) => healthcheckCommand({ url, timeoutSeconds: 5, authEnv: 'API_KEY', ...extra })
-    const acceptsKey = request => request.headers['x-api-key'] === KEY ? 200 : 401
+describe('healthcheckCommand() API key', function () {
+    useArgvRecorders()
 
     it('keeps the container\'s key out of every probe process argv', async function () {
         await withKeyedServer(acceptsKey, async (base, seen) => {
@@ -183,6 +188,11 @@ describe('healthcheckCommand() API key', function () {
         expect(result.stdout).to.contain('[redacted]')
         expect(result.stdout).to.not.contain('ret-zq')
     })
+
+})
+
+describe('healthcheckCommand() API key', function () {
+    useArgvRecorders()
 
     it('fails a keyed probe that outlives its timeout', async function () {
         const server = http.createServer(() => {})
