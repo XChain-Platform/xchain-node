@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Health check API keys are passed on stdin instead of the command line.
 - Mainnet hubs without a key are refused.
 - Validator spends are bounded, and recovery and backup operations are hardened.
+- The node signs its STAKE KEY_PROOF with its own signing key, and STAKE and DELEGATE require this proof.
+- Validator staking refuses an SDK that cannot carry the required KEY_PROOF.
+- A signing key held by another address is never reported as this validator's own stake.
 
 ## [0.28.2] - 2026-11-25
 
