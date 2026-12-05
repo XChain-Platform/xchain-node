@@ -70,7 +70,7 @@ serviceSuite('the provenance gate', () => {
     it('verifies the fetched manifest BEFORE parsing it', async () => {
         const body = manifest({ 'xchain-vm': { tag: 'v0.9.0', commit: PIN_SHA } })
         stubs.axiosGet.resolves(contentsResponse(body))
-        await svc.resolveInstallTarget('v0.9.0')
+        await svc.resolveInstallTarget('v0.9.0', { installedVersion: '0.8.0' })
 
         expect(stubs.verifyManifestForTag.calledOnce).to.equal(true)
         const args = stubs.verifyManifestForTag.firstCall.args[0]
@@ -84,7 +84,7 @@ serviceSuite('the provenance gate', () => {
     it('a refusal from the gate aborts the install', async () => {
         stubs.axiosGet.resolves(contentsResponse(manifest()))
         stubs.verifyManifestForTag.rejects(new Error('Release v0.9.0 publishes no SHA256SUMS.asc.'))
-        await svc.resolveInstallTarget('v0.9.0').then(
+        await svc.resolveInstallTarget('v0.9.0', { installedVersion: '0.8.0' }).then(
             () => { throw new Error('should have rejected') },
             e => expect(e.message).to.match(/publishes no SHA256SUMS\.asc/))
     })
