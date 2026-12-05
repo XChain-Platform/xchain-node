@@ -52,17 +52,19 @@ describe('ValidatorStakeService SDK key proof compatibility', function () {
 
     it('sends the legacy layout and logs the SDK version when the slot is absent', async function () {
         const signKeyProof = sinon.stub().throws(new Error('proof must not be read'))
-        const { calls, logged } = await run(
-            { broadcast: true, wait: false },
-            { xchain: 25000, coin: '0.001', sdkVersion: '0.17.4', sdkStakeFields: LEGACY_FIELDS },
-            {}, { signKeyProof })
+        let error = null
+        try {
+            await run(
+                { broadcast: true, wait: false },
+                { xchain: 25000, coin: '0.001', sdkVersion: '0.17.4', sdkStakeFields: LEGACY_FIELDS },
+                {}, { signKeyProof })
+        } catch (err) { error = err }
         sinon.assert.notCalled(signKeyProof)
-        expect(calls.stake[0].params).to.deep.equal({
-            VERSION: 1, AMOUNT: '25000', SIGNING_PUBKEY: PUBKEY
-        })
-        expect(logged.filter(line => line.includes('Installed XChain SDK 0.17.4'))).to.deep.equal([
-            '  Installed XChain SDK 0.17.4 has no STAKE v1 KEY_PROOF slot; sending the legacy STAKE v1 layout.'
-        ])
+        expect(error).to.be.an('error')
+        expect(error.message).to.include('Installed XChain SDK 0.17.4')
+        expect(error.message).to.include('cannot build the required STAKE v1 KEY_PROOF')
+        expect(error.calls.mint).to.have.length(0)
+        expect(error.calls.stake).to.have.length(0)
     })
 
     it('takes the legacy branch for the real installed SDK', function () {

@@ -125,6 +125,7 @@ function makeSdk(chain = {}) {
     const prevTxidRef = { value: null }
     const sdk = {
         explorer: makeExplorer(chain),
+        getActionFields: () => ['VERSION', 'AMOUNT', 'SIGNING_PUBKEY', 'KEY_PROOF'],
         getBalances: async () => ({ data: [{ tick: 'XCHAIN', amount: String(chain.xchain) }] }),
         session: () => ({
             address: ADDRESS,

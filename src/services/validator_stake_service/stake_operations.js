@@ -203,21 +203,20 @@ async function refreshStakeBeforeSend(context, progress) {
 }
 
 function prepareBroadcast(context) {
-    const { opts, plan, STAKE_TICK, network, coins, address, signKeyProof, keyProofSupport, log } = context
+    const { opts, plan, STAKE_TICK, network, coins, address, signKeyProof, keyProofSupport } = context
     // Allow long indexer waits while honoring positive fractional minute values.
     const timeoutMin = Number(opts.timeout)
     context.timeoutMs = (Number.isFinite(timeoutMin) && timeoutMin > 0 ? timeoutMin : 120) * 60 * 1000
     context.baseEncoder = {}
     if (context.feePolicy.feePerKb !== undefined) context.baseEncoder.feePerKb = context.feePolicy.feePerKb
     context.maxFeeSats = context.feePolicy.maxFeeSats
-    if (keyProofSupport.supported) {
-        context.keyProof = signKeyProof({
-            network, coin: stakeCoin(coins), source: address, action: 'STAKE', version: 1
-        })
-    } else {
-        log('  Installed XChain SDK ' + keyProofSupport.version +
-            ' has no STAKE v1 KEY_PROOF slot; sending the legacy STAKE v1 layout.')
+    if (!keyProofSupport.supported) {
+        throw context.fail('Installed XChain SDK ' + keyProofSupport.version +
+            ' cannot build the required STAKE v1 KEY_PROOF. Update the SDK. Nothing was sent.')
     }
+    context.keyProof = signKeyProof({
+        network, coin: stakeCoin(coins), source: address, action: 'STAKE', version: 1
+    })
 
     // Check every MINT amount before the first send: one past 8 places is rejected after its fee is spent.
     const mintTexts = plan.mints.map(mintAmountText)
@@ -270,11 +269,10 @@ async function broadcastStake(context) {
 
 async function finishStake(context, progress, stakeInputs) {
     const { opts, coins, pubkey, amount, log, timing, explorerUrl, STAKE_TICK, paren,
-        keyProof, keyProofSupport } = context
+        keyProof } = context
     log('')
     log('  Sending STAKE v1 (' + amount + ' ' + STAKE_TICK + ' to ' + pubkey + ')...')
-    const params = { VERSION: 1, AMOUNT: String(amount), SIGNING_PUBKEY: pubkey }
-    if (keyProofSupport.supported) params.KEY_PROOF = keyProof
+    const params = { VERSION: 1, AMOUNT: String(amount), SIGNING_PUBKEY: pubkey, KEY_PROOF: keyProof }
     const r = await sendStakeAction(context, progress, 'STAKE',
         params, true, stakeInputs)
     log('')
