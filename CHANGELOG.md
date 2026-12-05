@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-05
+
+### Added
+- Managed hubs receive the hub feed key and their capability snapshot settings.
+- The hub failover stack adds the explorer with its checkpoint database and hub API key.
+- Release manifests and tags are signed and bound to the requested release.
+
+### Changed
+- The indexer health check follows its readiness probe with a longer start period.
+- The default indexer block processing timeout is raised.
+- The free-key check expects the armed mainnet stake key reuse gate.
+
+### Fixed
+- Restore refuses a dump with no table definitions and stays inside the database it names.
+- A backup fails when the database listing cannot log in.
+- Failover indexer and hub configuration keys are corrected.
+
+### Security
+- Bootstrap archives are verified and read from one private staged copy, and the decoder bootstrap mount is read-only.
+- Health check API keys are passed on stdin instead of the command line.
+- Mainnet hubs without a key are refused.
+- Validator spends are bounded, and recovery and backup operations are hardened.
+
 ## [0.28.2] - 2026-11-25
 
 ### Fixed
