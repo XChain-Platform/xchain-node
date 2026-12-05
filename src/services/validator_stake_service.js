@@ -41,6 +41,7 @@ const { readTokenRow } = require('./validator_stake_service/token_balance_read')
 const { entity, nativeBalance } = require('./validator_stake_service/address_balance_read')
 const { readMintState, overAddressCap, supplyHeadroomReason } = require('./validator_stake_service/mint_rules')
 const { haltRefusal } = require('./validator_stake_service/spend_halt')
+const { roughDuration } = require('./validator_stake_service/stake_timing')
 const INSTALLED_SDK_VERSION = require('@dankest-llc/xchain-sdk/package.json').version
 const STAKE_TICK = 'XCHAIN'
 // One stake that clears every capability floor at once. The highest is the hub's llm attestation
@@ -48,24 +49,6 @@ const STAKE_TICK = 'XCHAIN'
 // indexer's STAKING.CAPABILITIES (top 5000); governance can raise it per block, so this is a snapshot.
 const DEFAULT_STAKE_AMOUNT = 25000
 const PUBLIC_EXPLORER = 'https://explorer.xchain.io'
-// Approximate target block spacing per chain, used ONLY to gloss a block count
-// as wall-clock time an operator can plan around. Display-only: nothing branches
-// on it, and every block count itself comes from the coin registry. The coin
-// files carry no spacing field, so these mirror the arithmetic their own STAKING
-// comments already state ("~7 days at ~10 min/block").
-const BLOCK_MINUTES = { bitcoin: 10, litecoin: 2.5, dogecoin: 1 }
-// A block count as a duration. Empty on regtest, where blocks are mined on
-// demand and any wall-clock figure would be a fabrication, and empty for a chain
-// with no spacing entry rather than a wrong one.
-function roughDuration(blocks, fullName, network) {
-    const perBlock = BLOCK_MINUTES[fullName]
-    if (network === 'regtest' || !(perBlock > 0) || !(blocks > 0)) return ''
-    const minutes = blocks * perBlock
-    if (minutes < 90) return 'roughly ' + Math.round(minutes) + ' minutes'
-    const hours = minutes / 60
-    if (hours < 36) return 'roughly ' + Math.round(hours) + ' hours'
-    return 'roughly ' + Math.round(hours / 24) + ' days'
-}
 
 function paren(text) {
     return text ? ' (' + text + ')' : ''

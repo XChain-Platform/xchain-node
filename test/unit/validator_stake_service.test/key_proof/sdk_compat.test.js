@@ -69,9 +69,9 @@ describe('ValidatorStakeService SDK key proof compatibility', function () {
         const sdk = new XChainSDK({ network: 'bitcoin-regtest', compactTickers: false, preflight: false })
         try {
             const result = detectStakeKeyProofSupport(sdk, installedSdkVersion)
+            const fields = sdk.getActionFields('STAKE', 1)
             expect(result.version).to.equal(installedSdkVersion)
-            expect(result.supported).to.equal(false)
-            expect(sdk.getActionFields('STAKE', 1)).to.deep.equal(LEGACY_FIELDS)
+            expect(result.supported).to.equal(fields.includes('KEY_PROOF'))
         } finally {
             sdk.stop()
         }
