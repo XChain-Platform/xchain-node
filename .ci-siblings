@@ -22,3 +22,4 @@ xchain-indexer
 # this tool's copy to the decoder runner's src/db/migration_statements.js, and
 # throws under XCHAIN_REQUIRE_SIBLINGS=1 when this checkout is absent.
 xchain-decoder
+xchain-vm
