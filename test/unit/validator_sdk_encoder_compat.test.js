@@ -125,6 +125,7 @@ function makeSdk(chain = {}) {
     const prevTxidRef = { value: null }
     const sdk = {
         explorer: makeExplorer(chain),
+        getActionFields: () => ['VERSION', 'AMOUNT', 'SIGNING_PUBKEY', 'KEY_PROOF'],
         getBalances: async () => ({ data: [{ tick: 'XCHAIN', amount: String(chain.xchain) }] }),
         session: () => ({
             address: ADDRESS,
@@ -157,6 +158,7 @@ function run(opts, chain) {
         wallets: { NETWORK: 'testnet', STAKE_ADDRESS: ADDRESS, STAKE_WIF_SECRET: 'cFakeWif' },
         makeSdk: () => sdk,
         sdk: { XChainSDK: function () { throw new Error('makeSdk should be used') } },
+        signKeyProof: () => 'cd'.repeat(64),
         log: () => {}
     }
     return stakeValidator(opts, deps).then(result => ({ result, calls }))

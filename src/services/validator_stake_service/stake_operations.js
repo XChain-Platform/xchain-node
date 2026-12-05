@@ -17,8 +17,9 @@
 const { getLogger } = require('../../observability/logger')
 const { sendLockFor, guardIdentity, releaseOnIndexWait, holdForSend } = require('./send_lock')
 const { sleepRefusal, sleepUnknownRefusal } = require('./address_sleep')
-const { amountUnits, fromUnits, assertExplorerFresh } = require('./free_key')
+const { amountUnits, fromUnits, assertExplorerFresh, stakeCoin } = require('./free_key')
 const { resolveStakeFeePolicy } = require('./fee_policy')
+const { logKeyHeld, keyHeldResult } = require('./key_holder_output')
 
 // A planned MINT amount as the plain decimal the wire carries (at most 8 places, above 0), or null.
 function mintAmountText(amount) {
@@ -29,6 +30,15 @@ function mintAmountText(amount) {
 function defaultLog() {
     const logger = getLogger()
     return logger.info.bind(logger)
+}
+
+function detectStakeKeyProofSupport(sdk, versionName) {
+    const version = String(versionName || (sdk && sdk.version) || 'unknown')
+    let fields = []
+    try {
+        if (sdk && typeof sdk.getActionFields === 'function') fields = sdk.getActionFields('STAKE', 1)
+    } catch { fields = [] }
+    return { supported: Array.isArray(fields) && fields.includes('KEY_PROOF'), version }
 }
 
 function logStakeBalances(log, network, coins, pubkey, address, amount, state, plan, STAKE_TICK) {
@@ -112,49 +122,6 @@ function stakeSleepBlocker(state, address) {
     return sleepRefusal(state.sleep, address, action)
 }
 
-// Why a key held only by withdrawn stake cannot be staked yet, in the operator's terms.
-function heldKeyReason(judged, timing) {
-    if (judged.tipError) {
-        return 'could not read the chain tip (' + judged.tipError + '), so this run cannot tell whether the key has been released.'
-    }
-    if (judged.reuseHeight === null) {
-        return 'this network does not yet release a signing key that has staked; stake under a new signing key.'
-    }
-    if (!judged.reuseActive) {
-        return 'this network releases a withdrawn key only from block ' + judged.reuseHeight +
-            ' (the explorer is at block ' + judged.tipBlock + '); re-run then, or stake under a new signing key.'
-    }
-    if (judged.freeFromBlock === null) {
-        return 'a stake row for it has no readable deactivation block, so this run cannot tell when the key is released.'
-    }
-    return 'its ' + timing.cooldownBlocks + '-block cooldown still holds the key; a new STAKE on it is admitted from block ' +
-        judged.freeFromBlock + ' (the explorer is at block ' + judged.tipBlock + '). Re-run then.'
-}
-
-// Say why the pubkey is not free for a STAKE v1, naming the stake or delegation holding it.
-function logKeyHeld(log, state, ctx) {
-    const { coins, pubkey, timing, explorerUrl, STAKE_TICK } = ctx
-    log('')
-    if (state.existing) {
-        const judged = state.stakeJudgement
-        if (judged.liveCount > 0) {
-            const amount = judged.liveAmount === null ? '' : ' of ' + judged.liveAmount + ' ' + STAKE_TICK
-            log('  This pubkey already carries a valid STAKE' + amount +
-                ' (newest action ' + state.existing.action_index + ', activates at block ' + state.existing.activation_block + ').')
-            log('  Nothing to do. Check it at ' + explorerUrl(coins, 'validator/' + pubkey))
-        } else {
-            log('  This pubkey\'s stake is withdrawn (an UNSTAKE or a ROLLCALL eviction), but the key is not free')
-            log('  for a new STAKE: ' + heldKeyReason(judged, timing) + ' Nothing was sent.')
-        }
-    } else {
-        const d = state.delegated[state.delegated.length - 1]
-        log('  This pubkey is held by a delegation (action ' + d.action_index + ' from ' + d.source + '), so the indexer')
-        log('  would reject a STAKE on it as already delegated. Revoke the delegation, or stake under a')
-        log('  new signing key. Nothing was sent.')
-    }
-    log('')
-}
-
 // The previous transaction's outputs for the next action to spend, or null
 // when there is no chain to extend or the link could not be formed.
 async function linkInputs(context, progress) {
@@ -222,11 +189,12 @@ async function refreshStakeBeforeSend(context, progress) {
             blockers: ['could not refresh stake eligibility (' + err.message + '). Nothing more was sent.'] }
     }
     if (state.existing || state.delegated) {
-        logKeyHeld(log, state, { coins, pubkey, timing, explorerUrl, STAKE_TICK })
+        logKeyHeld(log, state, { address, coins, pubkey, timing, explorerUrl, STAKE_TICK, nothingSent: false })
         log('  Already broadcast: ' + progress.sent.map(s => s.step + ' ' + s.txid).join(', ') + '.')
-        return state.existing
-            ? { staked: false, existing: state.existing, sent: progress.sent }
-            : { staked: false, delegated: state.delegated, sent: progress.sent }
+        if (state.holderOwnership && state.holderOwnership.heldByOther) {
+            log('  The minted ' + STAKE_TICK + ' stays in the stake address ' + address + '.')
+        }
+        return keyHeldResult(state, { sent: progress.sent })
     }
     const plan = planMints(network, state.tokenBal, amount, state.mintMax,
         state.mintAddressMax, state.mintUnreadable, state)
@@ -235,13 +203,20 @@ async function refreshStakeBeforeSend(context, progress) {
 }
 
 function prepareBroadcast(context) {
-    const { opts, plan, STAKE_TICK } = context
+    const { opts, plan, STAKE_TICK, network, coins, address, signKeyProof, keyProofSupport } = context
     // Allow long indexer waits while honoring positive fractional minute values.
     const timeoutMin = Number(opts.timeout)
     context.timeoutMs = (Number.isFinite(timeoutMin) && timeoutMin > 0 ? timeoutMin : 120) * 60 * 1000
     context.baseEncoder = {}
     if (context.feePolicy.feePerKb !== undefined) context.baseEncoder.feePerKb = context.feePolicy.feePerKb
     context.maxFeeSats = context.feePolicy.maxFeeSats
+    if (!keyProofSupport.supported) {
+        throw context.fail('Installed XChain SDK ' + keyProofSupport.version +
+            ' cannot build the required STAKE v1 KEY_PROOF. Update the SDK. Nothing was sent.')
+    }
+    context.keyProof = signKeyProof({
+        network, coin: stakeCoin(coins), source: address, action: 'STAKE', version: 1
+    })
 
     // Check every MINT amount before the first send: one past 8 places is rejected after its fee is spent.
     const mintTexts = plan.mints.map(mintAmountText)
@@ -293,11 +268,13 @@ async function broadcastStake(context) {
 }
 
 async function finishStake(context, progress, stakeInputs) {
-    const { opts, coins, pubkey, amount, log, timing, explorerUrl, STAKE_TICK, paren } = context
+    const { opts, coins, pubkey, amount, log, timing, explorerUrl, STAKE_TICK, paren,
+        keyProof } = context
     log('')
     log('  Sending STAKE v1 (' + amount + ' ' + STAKE_TICK + ' to ' + pubkey + ')...')
+    const params = { VERSION: 1, AMOUNT: String(amount), SIGNING_PUBKEY: pubkey, KEY_PROOF: keyProof }
     const r = await sendStakeAction(context, progress, 'STAKE',
-        { VERSION: 1, AMOUNT: String(amount), SIGNING_PUBKEY: pubkey }, true, stakeInputs)
+        params, true, stakeInputs)
     log('')
     if (opts.wait === false) {
         log('  Broadcast. Watch it land at ' + explorerUrl(coins, 'validator/' + pubkey))
@@ -358,7 +335,8 @@ function createStakeValidator(helpers) {
         // Before the session opens, so a bad amount refuses ahead of any WIF prompt or chain read.
         const amount = resolveStakeAmount(opts.amount, DEFAULT_STAKE_AMOUNT, fail, STAKE_TICK)
         const opened = openValidatorSession(opts, deps)
-        const { network, coins, pubkey, sdk, session, address, assertIdentityUnchanged } = opened
+        const { network, coins, pubkey, sdk, session, address, assertIdentityUnchanged, signKeyProof } = opened
+        const keyProofSupport = detectStakeKeyProofSupport(sdk, opened.sdkVersion)
         const feePolicy = resolveStakeFeePolicy(opts, network)
         const timing = stakeTiming(coins, network)
         // Every acquisition verifies that init did not replace the identity while the lock was free.
@@ -370,10 +348,8 @@ function createStakeValidator(helpers) {
 
         logStakeBalances(log, network, coins, pubkey, address, amount, state, plan, STAKE_TICK)
         if (state.existing || state.delegated) {
-            logKeyHeld(log, state, { coins, pubkey, timing, explorerUrl, STAKE_TICK })
-            return state.existing
-                ? { staked: false, existing: state.existing }
-                : { staked: false, delegated: state.delegated }
+            logKeyHeld(log, state, { address, coins, pubkey, timing, explorerUrl, STAKE_TICK })
+            return keyHeldResult(state)
         }
         const steps = logStakeSteps(log, amount, pubkey, plan, timing, STAKE_TICK, paren)
         const blockers = stakeBlockers(state, plan, coins, address)
@@ -390,8 +366,9 @@ function createStakeValidator(helpers) {
 
         return broadcastStake({ opts, sdk, session, address, coins, pubkey, amount, plan, log, timing,
             explorerUrl, chainedInputs, waitForBalance, paren, STAKE_TICK, sendLock, fail,
-            readChainState, planMints, network, feePolicy, assertSpendingAllowed, deps })
+            readChainState, planMints, network, feePolicy, assertSpendingAllowed, signKeyProof,
+            keyProofSupport, deps })
     }
 }
 
-module.exports = { createStakeValidator, stakeBlockers, logStakeBalances }
+module.exports = { createStakeValidator, stakeBlockers, logStakeBalances, detectStakeKeyProofSupport }
