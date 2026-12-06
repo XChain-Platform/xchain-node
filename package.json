@@ -10,7 +10,7 @@
   },
   "main": "src/index.js",
   "dependencies": {
-    "@dankest-llc/xchain-sdk": "^0.27.0",
+    "@dankest-llc/xchain-sdk": "^1.0.0",
     "axios": "^1.21.1",
     "blessed": "^0.1.81",
     "commander": "^15.1.0",
