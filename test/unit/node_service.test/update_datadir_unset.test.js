@@ -43,7 +43,7 @@ describe('Node update data directory preflight', function () {
 
         expect(error).to.be.an('error')
         expect(error.message).to.include('XCHAIN_NODE_DATA_DIR is unset')
-        expect(stubs.db.getModuleContainer.called).to.equal(false)
+        expect(stubs.db.getModuleContainerStrict.called).to.equal(false)
         expect(stubs.installModule.called).to.equal(false)
         expect(stubs.forceRemoveContainerByName.called).to.equal(false)
         expect(stubs.stopContainerByName.called).to.equal(false)
@@ -61,7 +61,7 @@ describe('Node update data directory preflight', function () {
         }
 
         expect(error).to.be.an('error')
-        expect(stubs.db.getModuleContainer.called).to.equal(false)
+        expect(stubs.db.getModuleContainerStrict.called).to.equal(false)
         expect(stubs.installModule.called).to.equal(false)
     })
 

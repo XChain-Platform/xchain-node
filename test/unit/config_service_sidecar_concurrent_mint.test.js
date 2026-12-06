@@ -31,6 +31,7 @@ const sidecarLock = require('../../src/services/config_service/sidecar_lock')
 
 const SIDECARS_PATH = require.resolve('../../src/services/config_service/sidecars')
 const SECRET_ENV_PATH = require.resolve('../../src/config/secret_env')
+const SIDECAR_LOCK_PATH = require.resolve('../../src/services/config_service/sidecar_lock')
 
 let configDir
 
@@ -93,10 +94,23 @@ const childCode = `
     process.stdout.write(crypto.createHash('sha256').update(String(cfg.NODE_PASSWORD)).digest('hex'))
 `
 
-function runLoaderChild(configFile, sidecarFile, startFile) {
+const lockChildCode = `
+    const crypto = require('crypto'), fs = require('fs'), path = require('path')
+    const lock = require(${JSON.stringify(SIDECAR_LOCK_PATH)})
+    const [sidecarFile, startFile, logFile] = process.argv.slice(1)
+    lock.configure({ crypto, fs, path })
+    const sleeper = new Int32Array(new SharedArrayBuffer(4))
+    while (!fs.existsSync(startFile)) Atomics.wait(sleeper, 0, 0, 2)
+    lock.withSidecarLock(sidecarFile, () => {
+        fs.appendFileSync(logFile, 'enter ' + process.pid + '\\n')
+        Atomics.wait(sleeper, 0, 0, 20)
+        fs.appendFileSync(logFile, 'exit ' + process.pid + '\\n')
+    })
+`
+
+function runChild(code, args) {
     return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ['-e', childCode, configFile, sidecarFile, startFile],
-            { stdio: ['ignore', 'pipe', 'pipe'] })
+        const child = spawn(process.execPath, ['-e', code, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
         let out = ''
         let err = ''
         child.stdout.on('data', d => { out += d })
@@ -104,6 +118,10 @@ function runLoaderChild(configFile, sidecarFile, startFile) {
         child.on('error', reject)
         child.on('close', code => code === 0 ? resolve(out.trim()) : reject(new Error('child exit ' + code + ': ' + err)))
     })
+}
+
+function runLoaderChild(configFile, sidecarFile, startFile) {
+    return runChild(childCode, [configFile, sidecarFile, startFile])
 }
 
 function interleaveTests() {
@@ -220,6 +238,27 @@ function processRaceTests() {
         expect(hashes).to.deep.equal([diskHash, diskHash, diskHash, diskHash])
         expect(countLines(sidecarFile, 'NODE_SECRET')).to.equal(1)
     })
+
+    it('serializes several processes reclaiming one stale lock', async function () {
+        this.timeout(20000)
+        for (let round = 0; round < 3; round++) {
+            const sidecarFile = path.join(configDir, 'stress-' + round + '.local')
+            const startFile = path.join(configDir, 'stress-start-' + round)
+            const logFile = path.join(configDir, 'stress-log-' + round)
+            fs.writeFileSync(sidecarFile + '.lock', '2147483646', { mode: 0o600 })
+            const runs = [0, 1, 2, 3, 4].map(() =>
+                runChild(lockChildCode, [sidecarFile, startFile, logFile]))
+            await new Promise(r => setTimeout(r, 150))
+            fs.writeFileSync(startFile, '')
+            await Promise.all(runs)
+            const events = fs.readFileSync(logFile, 'utf8').trim().split('\n')
+            expect(events).to.have.length(10)
+            for (let i = 0; i < events.length; i += 2) {
+                expect(events[i]).to.match(/^enter \d+$/)
+                expect(events[i + 1]).to.equal(events[i].replace('enter ', 'exit '))
+            }
+        }
+    })
 }
 
 function lockRecoveryTests() {
@@ -241,6 +280,93 @@ function lockRecoveryTests() {
         sidecarLock.withSidecarLock(sidecarFile, () => fs.writeFileSync(lockFile, otherPid))
         expect(fs.readFileSync(lockFile, 'utf8')).to.equal(otherPid)
     })
+
+    it('rechecks a stale observation before moving a live successor lock', function () {
+        const sidecarFile = path.join(configDir, 'bitcoin-regtest.local')
+        const lockFile = sidecarFile + '.lock'
+        const deadPid = 2147483646
+        fs.writeFileSync(lockFile, String(deadPid), { mode: 0o600 })
+        sidecarLock.configure({ crypto, fs, path, lockWaitMs: 30, lockPollMs: 1 })
+        const realKill = process.kill
+        const realLink = fs.linkSync
+        let liveInode = null
+        let linkCalled = false
+        process.kill = function (pid, signal) {
+            if (pid === deadPid && liveInode === null) {
+                const staged = lockFile + '.test-staged'
+                fs.writeFileSync(staged, String(process.ppid), { mode: 0o600 })
+                fs.renameSync(staged, lockFile)
+                liveInode = fs.statSync(lockFile).ino
+                const err = new Error('gone')
+                err.code = 'ESRCH'
+                throw err
+            }
+            return realKill.call(process, pid, signal)
+        }
+        fs.linkSync = function (...args) { linkCalled = true; return realLink.apply(fs, args) }
+        let error = null
+        try { sidecarLock.withSidecarLock(sidecarFile, () => expect.fail('must not acquire')) }
+        catch (err) { error = err }
+        finally { process.kill = realKill; fs.linkSync = realLink }
+        expect(error && error.message).to.match(/Timed out waiting/)
+        expect(fs.statSync(lockFile).ino).to.equal(liveInode)
+        expect(fs.readFileSync(lockFile, 'utf8')).to.equal(String(process.ppid))
+        expect(linkCalled).to.equal(false)
+        expect(fs.existsSync(lockFile + '.reclaim')).to.equal(false)
+    })
+}
+
+function lockRestoreTests() {
+    it('retries restoring a moved lock until its pathname is free', function () {
+        const sidecarFile = path.join(configDir, 'bitcoin-regtest.local')
+        const lockFile = sidecarFile + '.lock'
+        const deadPid = 2147483646
+        fs.writeFileSync(lockFile, String(deadPid), { mode: 0o600 })
+        sidecarLock.configure({ crypto, fs, path, lockWaitMs: 30, lockPollMs: 1 })
+        const realKill = process.kill
+        const realLink = fs.linkSync
+        let probes = 0
+        let links = 0
+        process.kill = function (pid, signal) {
+            if (pid !== deadPid) return realKill.call(process, pid, signal)
+            if (++probes === 3) return
+            const err = new Error('gone'); err.code = 'ESRCH'; throw err
+        }
+        fs.linkSync = function (...args) {
+            if (++links === 1) { const err = new Error('occupied'); err.code = 'EEXIST'; throw err }
+            return realLink.apply(fs, args)
+        }
+        let entered = false
+        try { sidecarLock.withSidecarLock(sidecarFile, () => { entered = true }) }
+        finally { process.kill = realKill; fs.linkSync = realLink }
+        expect(links).to.equal(2)
+        expect(entered).to.equal(true)
+    })
+
+    it('fails closed on an abandoned reclaim marker and names both files', function () {
+        const sidecarFile = path.join(configDir, 'bitcoin-regtest.local')
+        const lockFile = sidecarFile + '.lock'
+        const reclaimFile = lockFile + '.reclaim'
+        fs.writeFileSync(reclaimFile, 'abandoned-marker', { mode: 0o600 })
+        sidecarLock.configure({ crypto, fs, path, lockWaitMs: 20, lockPollMs: 1 })
+        let timeout = null
+        let entered = false
+        try { sidecarLock.withSidecarLock(sidecarFile, () => { entered = true }) } catch (err) { timeout = err }
+        expect(entered).to.equal(false)
+        expect(timeout && timeout.message).to.include(lockFile).and.to.include(reclaimFile)
+        expect(fs.existsSync(lockFile)).to.equal(false)
+        fs.writeFileSync(lockFile, '2147483646', { mode: 0o600 })
+        timeout = null
+        try { sidecarLock.withSidecarLock(sidecarFile, () => {}) } catch (err) { timeout = err }
+        expect(timeout && timeout.message).to.include(lockFile).and.to.include(reclaimFile)
+        expect(fs.readFileSync(lockFile, 'utf8')).to.equal('2147483646')
+        expect(fs.readFileSync(reclaimFile, 'utf8')).to.equal('abandoned-marker')
+        fs.unlinkSync(reclaimFile)
+        sidecarLock.withSidecarLock(sidecarFile, () => { entered = true })
+        expect(entered).to.equal(true)
+        expect(fs.existsSync(lockFile)).to.equal(false)
+        expect(fs.existsSync(reclaimFile)).to.equal(false)
+    })
 }
 
 describe('config_service sidecar: concurrent first-time RPC credential mint', function () {
@@ -258,4 +384,5 @@ describe('config_service sidecar: concurrent first-time RPC credential mint', fu
     describe('database loaders that all read before any wrote', databaseInterleaveTests)
     describe('separate processes released together', processRaceTests)
     describe('a lock left behind by a crashed writer', lockRecoveryTests)
+    describe('a lock left behind by a crashed writer', lockRestoreTests)
 })

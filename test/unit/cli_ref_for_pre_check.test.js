@@ -159,7 +159,7 @@ describe('cli commandRepairsHub()', function () {
         })
 
         it('for autoheal, whose whole job is restarting containers that are unhealthy', function () {
-            expect(commandRepairsHub('autoheal', cmd([]))).to.equal(true)
+            expect(commandRepairsHub('autoheal', cmd([]))).to.equal(false)
         })
     })
 })
@@ -178,6 +178,10 @@ describe('cli commandRepairsHub()', function () {
         it('for `stop`, which takes the hub down rather than bringing it back', function () {
             expect(commandRepairsHub('stop', cmd(['xchain-hub']))).to.equal(false)
             expect(commandRepairsHub('stop', cmd(['all']))).to.equal(false)
+        })
+
+        it('for autoheal, which never targets the hub', function () {
+            expect(commandRepairsHub('autoheal', cmd([]))).to.equal(false)
         })
 
         it('when a repairing verb targets some OTHER service', function () {

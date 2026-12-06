@@ -44,6 +44,47 @@ describe('BootstrapService', function () {
             const list = await bs.getBootstrapFilesList(COIN, NETWORK, XChainService.XCHAIN_UTXO_TRACKER)
             expect(list).to.deep.equal(['newest.tar.gz', 'middle.tar.gz', 'old.tar.gz'])
         })
+
+        it('ranks stamped archives by publication time when mtimes are inverted', async function () {
+            const stubs = makeStubs()
+            stubs.fs.promises.readdir.resolves([
+                'testnet-xchain-indexer-20260101_000000.tar.gz',
+                'testnet-xchain-indexer-20260301_000000.tar.gz',
+                'testnet-xchain-indexer-20260201_000000.tar.gz'
+            ])
+            stubs.fs.promises.stat
+                .onCall(0).resolves({ isFile: () => true, mtimeMs: 900 })
+                .onCall(1).resolves({ isFile: () => true, mtimeMs: 100 })
+                .onCall(2).resolves({ isFile: () => true, mtimeMs: 500 })
+            const bs = loadBootstrapService(stubs)
+            const list = await bs.getBootstrapFilesList(COIN, NETWORK, XChainService.XCHAIN_INDEXER)
+            expect(list).to.deep.equal([
+                'testnet-xchain-indexer-20260301_000000.tar.gz',
+                'testnet-xchain-indexer-20260201_000000.tar.gz',
+                'testnet-xchain-indexer-20260101_000000.tar.gz'
+            ])
+        })
+
+        it('falls back to mtime for unstamped and invalidly stamped archives', async function () {
+            const stubs = makeStubs()
+            stubs.fs.promises.readdir.resolves([
+                'testnet-xchain-indexer-20260201_000000.tar.gz',
+                'latest.tgz',
+                'testnet-xchain-indexer-20261332_000000.tar.gz'
+            ])
+            const february = Date.UTC(2026, 1, 1)
+            stubs.fs.promises.stat
+                .onCall(0).resolves({ isFile: () => true, mtimeMs: 1 })
+                .onCall(1).resolves({ isFile: () => true, mtimeMs: february + 1000 })
+                .onCall(2).resolves({ isFile: () => true, mtimeMs: february - 1000 })
+            const list = await loadBootstrapService(stubs)
+                .getBootstrapFilesList(COIN, NETWORK, XChainService.XCHAIN_INDEXER)
+            expect(list).to.deep.equal([
+                'latest.tgz',
+                'testnet-xchain-indexer-20260201_000000.tar.gz',
+                'testnet-xchain-indexer-20261332_000000.tar.gz'
+            ])
+        })
     })
 })
 

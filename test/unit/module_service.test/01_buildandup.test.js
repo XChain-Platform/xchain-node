@@ -131,7 +131,8 @@ moduleSuite('buildAndUp()', function () {it('passes environment variables via th
 
         })
 
-moduleSuite('buildAndUp()', function () {it('includes volume mount for decoder', async function () {
+moduleSuite('buildAndUp()', function () {
+        it('includes volume mount for decoder', async function () {
             const stubs = makeStubs()
             let runArgs = null
             stubs.execFile.callsFake((cmd, args, ...rest) => {
@@ -147,9 +148,28 @@ moduleSuite('buildAndUp()', function () {it('includes volume mount for decoder',
             })
             const ms = loadModuleService(stubs)
             await ms.buildAndUp(XChainService.XCHAIN_DECODER, 'bitcoin', 'mainnet')
-            expect(runArgs).to.include('-v')
-            expect(runArgs.some(a => a.includes('/bootstrap/xchain-decoder'))).to.be.true
+            expect(runArgs.some(a => a.includes('/bootstrap/xchain-decoder'))).to.be.false
         })
+
+        it('does not expose the decoder bootstrap directory', async function () {
+            const stubs = makeStubs()
+            let runArgs = null
+            stubs.execFile.callsFake((cmd, args, ...rest) => {
+                const cb = typeof rest[0] === 'function' ? rest[0] : rest[1]
+                if (args[0] === 'build') cb(null)
+                else if (args[0] === 'run') {
+                    runArgs = args
+                    cb(null, 'a'.repeat(64) + '\n')
+                }
+            })
+            const ms = loadModuleService(stubs)
+            await ms.buildAndUp(XChainService.XCHAIN_DECODER, 'bitcoin', 'mainnet')
+            expect(runArgs.some(a => a.includes('/bootstrap/xchain-decoder'))).to.equal(false)
+        })
+
+        })
+
+moduleSuite('buildAndUp()', function () {
 
         it('includes ulimit for utxo-tracker', async function () {
             const stubs = makeStubs()

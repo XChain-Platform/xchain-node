@@ -16,8 +16,10 @@
 # and rsyncs the gzipped dumps to the backup box, then prunes old copies.
 #
 # Credential safety: the MariaDB root password never leaves the DB container.
-# Each docker-exec sources the container's own MYSQL_ROOT_PASSWORD, so the
+# Each docker-exec sources the container's own MYSQL_ROOT_PASSWORD (or
+# MARIADB_ROOT_PASSWORD), so the
 # secret never reaches the host shell, argv, or any file this script writes.
+# Database names are allowlisted before they reach a shell, path or remote command.
 #
 # This is a DR backup, distinct from `xchain-node bootstrap create` (which
 # exists to distribute signed auto-restore bootstraps to fresh installs).
@@ -40,8 +42,8 @@ mkdir -p "$STAGE_DIR"
 # (no password exists in host argv or env in either mode).
 if docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null | grep -q true; then
   DB_MODE="container"
-  db_query() { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -u root -N -e "'"$1"'"'; }
-  db_dump()  { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb-dump -u root --single-transaction --routines --triggers '"$1"; }
+  db_query() { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb -u root -N -e "'"$1"'"'; }
+  db_dump()  { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb-dump -u root --single-transaction --routines --triggers "$1"' sh "$1"; }
 elif sudo -n mariadb -N -e 'SELECT 1' >/dev/null 2>&1; then
   DB_MODE="native"
   db_query() { sudo -n mariadb -N -e "$1"; }
@@ -53,25 +55,62 @@ fi
 echo "db mode: $DB_MODE"
 
 # Discover XChain_* DBs.
-mapfile -t DBS < <(db_query "SHOW DATABASES LIKE 'XChain\\_%'")
+# Run the listing outside a process substitution so a failed login aborts the
+# backup instead of reading as an empty install.
+if ! DB_LIST="$(db_query "SHOW DATABASES LIKE 'XChain\\_%'")"; then
+  echo "backup FAILED: could not list XChain_* databases in $DB_MODE mode (root login or query failed)" >&2
+  exit 1
+fi
+DBS=()
+[ -z "$DB_LIST" ] || mapfile -t DBS <<< "$DB_LIST"
 
 [ "${#DBS[@]}" -gt 0 ] || { echo "no XChain_* databases on $(hostname)"; exit 0; }
 
+SAFE_RE='^[A-Za-z0-9_$]+$'
+SAFE_DBS=()
+UNSAFE_COUNT=0
 for DB in "${DBS[@]}"; do
+  if [[ $DB =~ $SAFE_RE ]]; then
+    SAFE_DBS+=("$DB")
+  else
+    printf 'backup: REJECTED unsafe database name %q\n' "$DB" >&2
+    ((UNSAFE_COUNT += 1))
+  fi
+done
+
+PARTIAL=""
+cleanup_partial() {
+  if [ -n "$PARTIAL" ]; then
+    rm -f -- "$PARTIAL"
+  fi
+}
+trap cleanup_partial EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+for DB in "${SAFE_DBS[@]}"; do
   OUT="$STAGE_DIR/${DB}.${STAMP}.sql.gz"
+  PARTIAL="$OUT.partial"
   echo "dumping $DB -> $OUT"
   # --single-transaction = consistent snapshot without locking.
-  db_dump "$DB" | gzip > "$OUT"
+  db_dump "$DB" | gzip > "$PARTIAL"
+  mv -f -- "$PARTIAL" "$OUT"
+  PARTIAL=""
 done
 
 # Ship to the backup box.
-rsync -a --mkpath "$STAGE_DIR"/ "$BACKUP_HOST:$BACKUP_PATH"/
+rsync -a --mkpath --exclude='*.partial' "$STAGE_DIR"/ "$BACKUP_HOST:$BACKUP_PATH"/
 
 # Retention: keep the newest $KEEP per DB, locally and remotely.
-for DB in "${DBS[@]}"; do
+for DB in "${SAFE_DBS[@]}"; do
   ls -1t "$STAGE_DIR/${DB}."*.sql.gz 2>/dev/null | tail -n +$((KEEP+1)) | xargs -r rm -f
   ssh "$BACKUP_HOST" \
     "ls -1t '$BACKUP_PATH/${DB}.'*.sql.gz 2>/dev/null | tail -n +$((KEEP+1)) | xargs -r rm -f"
 done
 
-echo "backup complete: ${#DBS[@]} db(s) -> $BACKUP_HOST:$BACKUP_PATH"
+if [ "$UNSAFE_COUNT" -gt 0 ]; then
+  echo "backup INCOMPLETE: $UNSAFE_COUNT unsafe database name(s) rejected" >&2
+  exit 1
+fi
+echo "backup complete: ${#SAFE_DBS[@]} db(s) -> $BACKUP_HOST:$BACKUP_PATH"

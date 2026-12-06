@@ -166,7 +166,7 @@ async function recordCredentialPartialOutcome(outcome, err, module, coin, networ
 
     let currentContainerId
     try {
-        currentContainerId = await db.getModuleContainer(module, coin, network)
+        currentContainerId = await db.getModuleContainerStrict(module, coin, network)
     } catch {
         throw err
     }
@@ -191,6 +191,21 @@ async function updateModulesOnBranch(servicesList, branch = null, { skipCurrentN
     return outcome
 }
 
+async function readModuleContainerForUpdate(outcome, continueOnRefusal, module, coin, network) {
+    try {
+        return { containerId: await db.getModuleContainerStrict(module, coin, network), failed: false }
+    } catch (err) {
+        const detail = err && err.message ? err.message : String(err)
+        const reason = `module registry unreadable (${detail})`
+        if (!continueOnRefusal) {
+            throw new Error(`Cannot update ${module} (${coin} ${network}): ${reason}`)
+        }
+        console.warn(`update: ${module} (${coin} ${network}) was left unchanged: ${reason}`)
+        outcome.failed.push({ module, coin, network, reason })
+        return { containerId: null, failed: true }
+    }
+}
+
 async function updateModulesInto(outcome, servicesList, branch, { skipCurrentNode, quietNotInstalled, continueOnRefusal }) {
     for (const nextCoin in servicesList) {
         for (const nextNetwork in servicesList[nextCoin]) {
@@ -201,7 +216,10 @@ async function updateModulesInto(outcome, servicesList, branch, { skipCurrentNod
                     outcome.skipped.push({ module: nextModule, coin: nextCoin, network: nextNetwork, reason: 'not-updatable' })
                     continue
                 }
-                const moduleContainerId = await db.getModuleContainer(nextModule, nextCoin, nextNetwork)
+                const lookup = await readModuleContainerForUpdate(
+                    outcome, continueOnRefusal, nextModule, nextCoin, nextNetwork)
+                if (lookup.failed) continue
+                const moduleContainerId = lookup.containerId
                 if (nextModule === NODE_MODULE_NAME) {
                     // The running node is deliberately left alone here. buildCryptoNode stops it gracefully (SIGTERM with a flush budget) and force-removes the stopped carcass right before its `docker run --name`, so the daemon keeps serving through the download and image build and its block index is flushed before it goes. An up-front `docker rm -f` at this point was SIGKILL: the killed daemon came back at its last flushed index (16 regtest blocks lost, 2026-09-03), and it also hid the old container from buildCryptoNode's bind-mount drift guard.  Recreate even when the container was missing from the registry: the old `if (!moduleContainerId) continue` made `update node` a silent no-op (exit 0, nothing created) once the node had crashed or been removed; only `install master node` could bring it back. installModule's remoteUpdate path rebuilds it from local source.  That recreate-when-missing rule is for a TARGETED `update node`. Under `all`, a coin/network with no node is simply not installed here, like any other absent service: measured on a hub-only sandbox 2026-09-08, `update all` otherwise set about installing a Bitcoin mainnet daemon and failed on its missing network.
                     if (!moduleContainerId && quietNotInstalled) {

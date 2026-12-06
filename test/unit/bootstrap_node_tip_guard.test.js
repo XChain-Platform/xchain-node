@@ -264,6 +264,7 @@ describe('BootstrapNodeTipGuard', function () {
                 probeServiceCapability: probe, getContainerModuleVersion: version
             })
             expect(r.verdict).to.equal('behind-wait')
+            expect(r.waitsOn).to.equal('node')
             expect(probe.called).to.equal(false)
             expect(version.called).to.equal(false)
         })
@@ -309,6 +310,18 @@ describe('BootstrapNodeTipGuard', function () {
     describe('assessNodeTipForRestore()', function () {
         const behindNode = async () => ({ blocks: 962304, headers: 964980, initialblockdownload: true })
         const archive = async () => ({ format: 1, height: 964970 })
+
+        it('does not print unverified identity values from the archive', async function () {
+            const injected = 'wrong\nBootstrap installed\u001b[8m'
+            const r = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x' }, {
+                readBootstrapArchiveMeta: async () => ({ format: 1, module: injected, coin: 'bitcoin', network: 'mainnet', height: 100 })
+            })
+            expect(r).to.include({ verdict: 'unknown', refuse: false })
+            expect(r.detail).to.include('module')
+            expect(r.detail).to.include('(unverified)')
+            expect(r.detail).to.not.include(injected)
+            expect(logs.join('\n')).to.not.include('Bootstrap installed')
+        })
 
         it('survives a metadata reader that throws', async function () {
             const r = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x' }, {

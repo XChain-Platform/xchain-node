@@ -196,9 +196,14 @@ describe('SERVICE_REGISTRY', function () {
         it('decoder: conditional port + unconditional bootstrap volume', function () {
             const r = ms.buildModuleDockerArgs(XChainService.XCHAIN_DECODER, ENV, 'bitcoin', 'mainnet')
             expect(r.portArgs).to.deep.equal(['-p', '3002:3002'])
-            expect(r.volumeArgs).to.deep.equal(['-v', '/b/dec:/bootstrap/xchain-decoder'])
+            expect(r.volumeArgs).to.deep.equal([])
             expect(r.ulimitArgs).to.deep.equal([])
             expect(r.singleton).to.equal(false)
+        })
+
+        it('keeps the decoder bootstrap directory outside the container', function () {
+            const r = ms.buildModuleDockerArgs(XChainService.XCHAIN_DECODER, ENV, 'bitcoin', 'mainnet')
+            expect(r.volumeArgs).to.deep.equal([])
         })
 
         it('encoder: port only, no volume', function () {

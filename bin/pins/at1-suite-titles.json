@@ -1423,9 +1423,9 @@
     ],
     "399f8b388cacf9f5": [
       "ValidatorStakeService free-key check prints the exact sum of the undeactivated rows, not one row and not a float",
-      "ValidatorStakeService free-key check refuses a withdrawn key on mainnet, where the gate is not armed",
       "ValidatorStakeService free-key check refuses a withdrawn key on testnet below the gate height, naming that height",
       "ValidatorStakeService free-key check refuses inside the cooldown and names the block the key is released at",
+      "ValidatorStakeService free-key check stakes again on mainnet once the withdrawn key has cooled down, the gate being armed from genesis",
       "ValidatorStakeService free-key check stakes again on testnet past the reuse gate once every row is withdrawn and cooled down",
       "ValidatorStakeService free-key check, delegations asks the explorer for the delegations by pubkey",
       "ValidatorStakeService free-key check, delegations blocks when the pubkey lookup answers without a row list",

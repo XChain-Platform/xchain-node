@@ -18,6 +18,7 @@ const { stakeValidator } = require('../../src/services/validator_stake_service')
 
 const PUBKEY  = 'ab'.repeat(32)
 const ADDRESS = 'mStakeAddress'
+const KEY_PROOF = 'cd'.repeat(64)
 
 // The token body the explorer serves: the full mints and locks groups, which
 // readTokenMintRules requires before it reads the mint rules as known.
@@ -90,6 +91,8 @@ function trackPreviousOutput(session, prevTxidRef) {
 function makeSdk(chain = {}) {
     const calls = { mint: [], stake: [] }
     const sdk = {
+        version: chain.sdkVersion || 'fixture-with-key-proof',
+        getActionFields: () => chain.sdkStakeFields || ['VERSION', 'AMOUNT', 'SIGNING_PUBKEY', 'KEY_PROOF'],
         explorer: makeExplorer(chain, calls),
         // The mints credit once they index. Modelled by reporting the post-mint
         // balance after they have been sent, so the fallback path can finish.
@@ -134,7 +137,7 @@ function makeSdk(chain = {}) {
     return { sdk, calls }
 }
 
-function run(opts, chain, settingsExtra = {}) {
+function run(opts, chain, settingsExtra = {}, depsExtra = {}) {
     const { sdk, calls } = makeSdk(chain)
     const logged = []
     const network = settingsExtra.network || 'testnet'
@@ -143,9 +146,13 @@ function run(opts, chain, settingsExtra = {}) {
         wallets:  { NETWORK: network, STAKE_ADDRESS: ADDRESS, STAKE_WIF_SECRET: 'cFakeWif' },
         makeSdk:  () => sdk,
         sdk:      { XChainSDK: function () { throw new Error('makeSdk should be used') } },
-        log:      m => logged.push(String(m))
+        log:      m => logged.push(String(m)),
+        signKeyProof: () => KEY_PROOF,
+        ...depsExtra
     }
-    return stakeValidator(opts, deps).then(result => ({ result, calls, logged }))
+    return stakeValidator(opts, deps).then(
+        result => ({ result, calls, logged }),
+        error => { error.calls = calls; throw error })
 }
 
-module.exports = { PUBKEY, ADDRESS, makeSdk, run, tokenBody }
+module.exports = { PUBKEY, ADDRESS, KEY_PROOF, makeSdk, run, tokenBody }

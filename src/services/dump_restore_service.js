@@ -71,12 +71,56 @@ function dumpDatabasePart(filePath, deps) {
     return stem.slice(0, stampSeparator)
 }
 
-async function inspectGzip(filePath, deps) {
+// A restore writes only the database it names. The import runs as root, so a
+// statement that switches database or names another schema would write there
+// and still end in a clean verify. Statements are one per line in a
+// mariadb-dump (newlines inside data are escaped), and row data (INSERT and
+// REPLACE) is skipped so stored text cannot trip the scan.
+const DATABASE_SWITCH = /^\s*(?:USE\b|(?:CREATE|DROP|ALTER)\s+(?:OR\s+REPLACE\s+)?(?:DATABASE|SCHEMA)\b)/i
+const ROW_DATA = /^\s*(?:INSERT|REPLACE)\b/i
+const QUALIFIED_NAME = /`([^`]+)`\s*\.\s*`/g
+// A restore replaces the live database, so a dump must prove it carries a
+// schema before anything is dropped: one that ends in the trailer but holds no
+// table definition would leave the service running over an empty database.
+const TABLE_DEFINITION = /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?TABLE\b/i
+
+function foreignStatement(line, databaseName) {
+    if (ROW_DATA.test(line)) return null
+    if (DATABASE_SWITCH.test(line)) return line.trim().slice(0, 80)
+    if (!databaseName) return null
+    QUALIFIED_NAME.lastIndex = 0
+    let match
+    while ((match = QUALIFIED_NAME.exec(line)) !== null) {
+        if (match[1] !== databaseName) return line.trim().slice(0, 80)
+    }
+    return null
+}
+
+async function inspectGzip(filePath, deps, databaseName = null) {
     let tail = Buffer.alloc(0)
+    let pending = ''
+    let foreign = null
+    let hasTable = false
+    const scan = text => {
+        if (foreign) return
+        const lines = (pending + text).split('\n')
+        pending = lines.pop()
+        for (const line of lines) {
+            if (!hasTable && TABLE_DEFINITION.test(line)) hasTable = true
+            foreign = foreignStatement(line, databaseName)
+            if (foreign) return
+        }
+        if (pending.length > 1024 * 1024) pending = ''
+    }
     const sink = new deps.Writable({
         write(chunk, encoding, callback) {
             tail = Buffer.concat([tail, chunk])
             if (tail.length > TAIL_BYTES) tail = tail.subarray(tail.length - TAIL_BYTES)
+            scan(chunk.toString('latin1'))
+            callback()
+        },
+        final(callback) {
+            scan('\n')
             callback()
         }
     })
@@ -89,8 +133,14 @@ async function inspectGzip(filePath, deps) {
     } catch (err) {
         throw new Error(`restore-dump: gzip integrity check failed (${err.message})`)
     }
+    if (foreign) {
+        throw new Error(`restore-dump: dump writes outside ${databaseName || 'its own database'}: ${foreign}`)
+    }
     if (!/(?:^|\n)-- Dump completed(?: on .*)?\s*$/.test(tail.toString('utf8'))) {
         throw new Error("restore-dump: decompressed dump has no final '-- Dump completed' line")
+    }
+    if (!hasTable) {
+        throw new Error('restore-dump: dump has no CREATE TABLE statement; nothing was stopped or changed')
     }
 }
 
@@ -116,7 +166,7 @@ async function preflight(service, chain, network, options, deps) {
     if (namedDatabase !== databaseName) {
         throw new Error(`restore-dump: file names database ${namedDatabase}, expected ${databaseName}`)
     }
-    await inspectGzip(filePath, deps)
+    await inspectGzip(filePath, deps, databaseName)
 
     const userKey = service === deps.config.XChainService.XCHAIN_DECODER
         ? 'DECODER_DB_USER'
@@ -160,7 +210,7 @@ function containerMariaArgs(containerId, databaseName = null, batch = false, dep
     return deps.dockerMariadbArgs(containerId, [
         'mariadb', '-u', 'root',
         ...(batch ? ['-B', '-N'] : []),
-        ...(databaseName ? [databaseName] : [])
+        ...(databaseName ? ['--one-database', databaseName] : [])
     ], { interactive: true })
 }
 
@@ -178,7 +228,7 @@ function mariaCommand(context, databaseName, batch, deps) {
         args: [
             '-h', external.host, '-P', String(external.port), '-u', external.root_user,
             ...(batch ? ['-B', '-N'] : []),
-            ...(databaseName ? [databaseName] : [])
+            ...(databaseName ? ['--one-database', databaseName] : [])
         ],
         env: deps.mariadbEnv(external.root_password)
     }
@@ -205,6 +255,9 @@ function runSql(context, sql, deps) {
     })
 }
 
+// How long a failed stdin pipe waits for the child to close and report its own error.
+const IMPORT_CLOSE_GRACE_MS = 5000
+
 async function importDump(context, deps) {
     const command = mariaCommand(context, context.databaseName, false, deps)
     const options = { stdio: ['pipe', 'ignore', 'pipe'] }
@@ -220,14 +273,29 @@ async function importDump(context, deps) {
             : reject(new Error(`restore-dump: MariaDB import failed with exit ${code}` +
                 (stderr.trim() ? `: ${stderr.trim().slice(0, 2048)}` : ''))))
     })
-    await Promise.all([
-        deps.pipeline(
+    // When MariaDB exits early on a bad statement, the stdin write fails with
+    // EPIPE before the process closes, so the pipeline rejects first. The
+    // captured MariaDB error is the useful one: prefer the close outcome.
+    closed.catch(() => {})
+    let pipeError = null
+    try {
+        await deps.pipeline(
             deps.fs.createReadStream(context.filePath),
             deps.zlib.createGunzip(),
             child.stdin
-        ),
-        closed
+        )
+    } catch (err) {
+        pipeError = err
+    }
+    if (!pipeError) return closed
+    let timer = null
+    const settled = await Promise.race([
+        closed.then(() => null, err => err),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), IMPORT_CLOSE_GRACE_MS) })
     ])
+    clearTimeout(timer)
+    if (settled instanceof Error) throw settled
+    throw pipeError
 }
 
 function parseNonNegativeInteger(text, label) {

@@ -35,7 +35,9 @@ function withInertFsWrites(fsStub) {
         renameSync: sinon.stub(),
         appendFileSync: sinon.stub(),
         chmodSync: sinon.stub(),
-        ...fsStub
+        ...fsStub,
+        existsSync: sinon.stub().callsFake(p =>
+            !String(p).endsWith('.reclaim') && fsStub.existsSync(p))
     }
 }
 

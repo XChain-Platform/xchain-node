@@ -70,7 +70,7 @@ const {
     getLastHealthyProbeMs,
     isRecoveryEstablished
 } = require('./autoheal_service/restart_state.js')
-const { recordInspectFailure, logPassSummary, autohealExitCode } = require('./autoheal_service/pass_signals.js')
+const { inspectErrorText, recordInspectFailure, logPassSummary, autohealExitCode } = require('./autoheal_service/pass_signals.js')
 const {
     classifyIndexerRecovery, defaultReadIndexerStatus, indexerRecoveryVerdict, skipNonUnhealthy
 } = require('./autoheal_service/indexer_recovery.js')
@@ -193,7 +193,7 @@ function seedEpisodeOnset(health, state, containerId, now, derived) {
     return { since, lastHealthy, onsetReseeded }
 }
 
-async function clearRecoveredRestartCount(candidate, state, episode, probationMs, readIndexerStatus) {
+async function clearRecoveredRestartCount(candidate, state, episode, probationMs, readIndexerStatus, result) {
     const { containerId, label } = candidate
     // The attempt count means "restarts since this container was last
     // healthy", so a reseeded onset and a surviving count are two halves of
@@ -208,7 +208,7 @@ async function clearRecoveredRestartCount(candidate, state, episode, probationMs
     // Absence of a pass still changes nothing, here as there.
     if (!episode.onsetReseeded || state.restartCount[containerId] === undefined ||
         !isRecoveryEstablished(episode.lastHealthy, state.restarts[containerId], probationMs)) return false
-    const { recovery } = await indexerRecoveryVerdict(candidate, state, readIndexerStatus)
+    const { recovery } = await indexerRecoveryVerdict(candidate, state, readIndexerStatus, result)
     if (recovery !== 'recovered' && recovery !== 'fallback') {
         logger.info(`autoheal: ${label} passed a probe between passes, but its progress does not confirm recovery; keeping restart history`)
         return false
@@ -227,7 +227,7 @@ async function establishEpisode(candidate, health, state, now, probationMs, resu
 
     const episode = seedEpisodeOnset(health, state, containerId, now, derived)
     const restartCountCleared = await clearRecoveredRestartCount(
-        candidate, state, episode, probationMs, readIndexerStatus)
+        candidate, state, episode, probationMs, readIndexerStatus, result)
     return { since: episode.since, changed: episode.onsetReseeded || restartCountCleared }
 }
 
@@ -321,8 +321,35 @@ function persistState(stateFile, state, modules) {
     }
     writeState(stateFile, state)
 }
+async function processAutohealRow(row, pass) {
+    const { state, result, timing, dryRun, resumeStopped, now, wallStart, stateFile, readIndexerStatus } = pass
+    const candidate = autohealCandidate(row)
+    if (!candidate || !await inspectCandidate(candidate, result)) return false
+    const startRetry = await handleAutohealStopped(candidate, state, result, dryRun, resumeStopped, now)
+    const startRetryChanged = !!(startRetry && startRetry.changed)
+    if (startRetry && startRetry.handled) return startRetryChanged
+    const stoppedStateChanged = skipNonRunning(candidate, state, result)
+    if (stoppedStateChanged !== null) return startRetryChanged || stoppedStateChanged
+    const health = candidate.status && candidate.status.State && candidate.status.State.Health
+    const recoveredStateChanged = await skipNonUnhealthy(
+        candidate, health, state, timing.probationMs, result, readIndexerStatus)
+    if (recoveredStateChanged !== null) return startRetryChanged || recoveredStateChanged
+    const episode = await establishEpisode(
+        candidate, health, state, now, timing.probationMs, result, readIndexerStatus)
+    if (!episode) return startRetryChanged
+    const restartChanged = await restartEligibleCandidate(
+        candidate, episode.since, timing, state, result, dryRun, now, wallStart, stateFile)
+    return startRetryChanged || episode.changed || restartChanged === true
+}
 
-// One pass. A vanished container does not abort the sweep; failures and escalation reach the CLI.
+function recordPassError(row, err, result) {
+    const { module, coin, network, container_id: containerId } = row
+    const error = inspectErrorText(err)
+    result.inspectErrors.push({ module, coin, network, containerId, error })
+    result.skipped.push({ module, coin, network, containerId, reason: `pass error: ${error}` })
+    logger.error(`autoheal: pass error for ${module || 'unknown module'}/${containerId || 'unknown container'}: ${err && err.stack ? err.stack : err}`)
+}
+// One pass. A vanished container or failing row does not abort the sweep; failures reach the CLI.
 async function runAutoheal({ dryRun = false, resumeStopped = false, now = Date.now(),
     readIndexerStatus = defaultReadIndexerStatus } = {}) {
     const wallStart = Date.now()
@@ -343,35 +370,13 @@ async function runAutoheal({ dryRun = false, resumeStopped = false, now = Date.n
 
     const modules = await db.getAllModuleContainers(null, null)
     for (const row of modules) {
-        const candidate = autohealCandidate(row)
-        if (!candidate) continue
-        if (!await inspectCandidate(candidate, result)) continue
-
-        const startRetry = await handleAutohealStopped(candidate, state, result, dryRun, resumeStopped, now)
-        if (startRetry) {
-            if (startRetry.changed) onsetChanged = true
-            if (startRetry.handled) continue
-        }
-
-        const stoppedStateChanged = skipNonRunning(candidate, state, result)
-        if (stoppedStateChanged !== null) {
-            if (stoppedStateChanged) onsetChanged = true
-            continue
-        }
-
-        const health = candidate.status && candidate.status.State && candidate.status.State.Health
-        const recoveredStateChanged = await skipNonUnhealthy(
-            candidate, health, state, timing.probationMs, result, readIndexerStatus)
-        if (recoveredStateChanged !== null) {
-            if (recoveredStateChanged) onsetChanged = true
-            continue
-        }
-
-        const episode = await establishEpisode(
-            candidate, health, state, now, timing.probationMs, result, readIndexerStatus)
-        if (!episode) continue
-        if (episode.changed) onsetChanged = true
-        if (await restartEligibleCandidate(candidate, episode.since, timing, state, result, dryRun, now, wallStart, stateFile)) {
+        try {
+            const changed = await processAutohealRow(row, {
+                state, result, timing, dryRun, resumeStopped, now, wallStart, stateFile, readIndexerStatus
+            })
+            if (changed) onsetChanged = true
+        } catch (err) {
+            recordPassError(row, err, result)
             onsetChanged = true
         }
     }

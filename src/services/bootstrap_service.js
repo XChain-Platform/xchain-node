@@ -41,6 +41,7 @@ const {
     signBootstrapArchive,
     verifyBootstrapSignature,
     checkBootstrapSignature,
+    stageVerifiedArchive,
     loadBootstrapPublicKey,
     maybeSignBootstrap,
     computeSha256,
@@ -94,7 +95,7 @@ const {
 } = require('./bootstrap_service/ensure_restored')
 
 const archiveSigning = {
-    checkBootstrapSignature, computeSha256, ensureVerifiedInnerArchive, maybeSignBootstrap
+    checkBootstrapSignature, stageVerifiedArchive, computeSha256, ensureVerifiedInnerArchive, maybeSignBootstrap
 }
 const workspace = {
     assertBootstrapCapacity, buildDateTimeString, ensureDir, ensureDirWritable,
@@ -120,7 +121,7 @@ configureRestoreArchive({
 configureFreshness({ childProcess, config, configService, databaseService, logger })
 configureDownload({ fs, axios, config, workspace, logger, staleAfterDays: BOOTSTRAP_STALE_AFTER_DAYS })
 configureEnsureRestored({
-    fs, config, configService, nodeTipGuard, archiveSigning, restoreArchive, download, logger
+    fs, config, configService, nodeTipGuard, archiveSigning, restoreArchive, download, workspace, logger
 })
 
 const { XChainService } = config
@@ -209,6 +210,7 @@ module.exports = {
     signBootstrapArchive,
     verifyBootstrapSignature,
     checkBootstrapSignature,
+    stageVerifiedArchive,
     loadBootstrapPublicKey,
     ensureVerifiedInnerArchive
 }

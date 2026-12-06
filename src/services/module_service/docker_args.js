@@ -17,10 +17,13 @@
 
 let fs = require('fs')
 let path = require('path')
-let { XChainService, SERVICE_REGISTRY, HUB_MODULE_NAME, EXPLORER_MODULE_NAME, SYNC_MODULE_NAME, DEPENDENCY_HEALTH_START_PERIOD } = require('../../config')
+let { SERVICE_REGISTRY } = require('../../config')
 let { getUtxoTrackerVolumeName } = require('../config_service')
 let { getPublishedHostPorts, getAllBoundHostPorts } = require('../docker_service')
-const { healthcheckCommand } = require('./healthcheck_command')
+const {
+    configureDependencies: configureHealthchecks,
+    SERVICE_HEALTHCHECK, resolveStartPeriod, buildHealthcheckArgs
+} = require('./indexer_healthcheck')
 const {
     claimFreeHostPorts, parsePortSpec, requestedHostPorts, reservedHostPorts
 } = require('./host_port_claim')
@@ -34,13 +37,13 @@ let logger = getLogger();
 
 function configureDependencies(dependencies) {
     ({
-        fs, path, XChainService, SERVICE_REGISTRY, HUB_MODULE_NAME,
-        EXPLORER_MODULE_NAME, SYNC_MODULE_NAME, DEPENDENCY_HEALTH_START_PERIOD,
+        fs, path, SERVICE_REGISTRY,
         getUtxoTrackerVolumeName = requiredGetUtxoTrackerVolumeName,
         getPublishedHostPorts = requiredGetPublishedHostPorts,
         getAllBoundHostPorts = requiredGetAllBoundHostPorts, config, validatorService,
         logger
     } = dependencies)
+    configureHealthchecks({ config, logger })
 }
 
 // Fail fast on host-port collisions before `docker run`, including duplicate
@@ -81,142 +84,6 @@ async function assertNoHostPortConflicts(portArgs, selfName, claim = null) {
     }
 }
 
-// Per-service healthcheck descriptors.
-// Each entry specifies how Docker should probe container readiness:
-//   portKey   - the env-var name whose value is the container-internal port to probe
-//   probe     - 'http_get' uses wget GET on `path` (default /status); 'jsonrpc_ping'
-//               uses wget POST with a JSON-RPC ping payload; absent means no
-//               healthcheck added
-//   authEnv   - name of a container env var the probe sends as x-api-key when it is set
-//   path      - http_get only: route to probe. Defaults to /status. Set it for
-//               services whose /status is expensive: sync's /status runs a
-//               SELECT COUNT(*) census over every replicated table, which on a
-//               heavy multi-chain host (LTC+DOGE) takes longer than the
-//               5s timeout and marks a correctly-serving container UNHEALTHY.
-//               Sync's /health is O(1) liveness (circuit-breaker +
-//               poll-error state, no table scans) and still 503s when the
-//               replicator is genuinely wedged, so the probe measures liveness
-//               rather than a full table census. The decoder sets it for the
-//               opposite reason: its /status is cheap but too NARROW to be a
-//               liveness probe (process-alive + DB-reachable only), so a block
-//               loop retrying one height forever kept answering 200 and autoheal,
-//               which reads nothing but Health.Status, never fired. Its /live
-//               route is /status plus the stall check.
-
-//   interval  - how often Docker reruns the check (--health-interval)
-//   timeout   - per-check timeout (--health-timeout)
-//   retries   - consecutive failures before marking unhealthy (--health-retries)
-//   startPeriod - grace period after container start before failures count
-//                 (--health-start-period); set long enough for npm start + DB connect
-//   autoheal  - opt-in flag consumed by AutohealService/`xchain-node autoheal`:
-//               when true, a container that stays unhealthy past the grace window
-//               is restarted (a budgeted stop, then a start). Default OFF. Only set it where a restart
-//               plausibly clears the wedge (stalled event loop, dead DB pool).
-//               NEVER set it on xchain-utxo-tracker: that service deliberately
-//               enters a stable halted state (503 while halted) instead of
-//               exiting, and a restart would just re-enter the same halt.
-//
-// Timing rationale:
-//   interval=15s  - frequent enough to detect a stuck service quickly without hammering
-//   timeout=5s    - generous but short of the interval; covers a slow DB query
-//   retries=3     - three misses (~45s) before marking unhealthy; avoids flapping
-//   startPeriod=  - NOT sized from the service's own boot time. A service whose
-//                   probe judges a startup step must grant a window at least as
-//                   long as that step, or the probe reports the startup itself as
-//                   a failure, so every entry whose probe cannot pass until a HARD
-//                   DEPENDENCY is up takes DEPENDENCY_HEALTH_START_PERIOD (60s,
-//                   config/constants.js) rather than a number of its own: encoder
-//                   (its default /status 503s until the utxo-tracker is reachable
-//                   and synced), hub and explorer (their probes run SELECT 1 against
-//                   MariaDB). Self-judging boots keep their own literal: decoder
-//                   (/live), indexer, utxo-tracker and miner all take 60s for their
-//                   own DB connect or wallet prep, and sync gets its own hub-wait
-//                   window, see its line below.
-const SERVICE_HEALTHCHECK = {
-    [XChainService.XCHAIN_DECODER]:       { portKey: 'DECODER_API_PORT',       probe: 'http_get',     path: '/live', interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s', autoheal: true },
-    // The encoder carries no `path`, so its probe is the default GET /status, and
-    // that route 503s until the utxo-tracker is reachable AND synced
-    // (xchain-encoder/src/api.js, getServeReadiness). Its window therefore has to
-    // cover the TRACKER's startup, not the encoder's own fast boot: at the former
-    // 30s a simultaneous cold start had the encoder's grace expiring while the
-    // tracker was still inside the 60s window it declares one line below.
-    // Deliberately no autoheal: that same probe 503s on tracker state, a
-    // deliberate tracker halt included, which restarting the encoder cannot clear.
-    // /status sits behind the encoder's API-key gate whenever API_KEY is set in the
-    // container, so the probe sends that key (authEnv) or a keyed encoder reads unhealthy.
-    [XChainService.XCHAIN_ENCODER]:       { portKey: 'ENCODER_API_PORT',       probe: 'http_get',     authEnv: 'API_KEY', interval: '15s', timeout: '5s', retries: 3, startPeriod: DEPENDENCY_HEALTH_START_PERIOD },
-    [XChainService.XCHAIN_UTXO_TRACKER]:  { portKey: 'UTXO_TRACKER_API_PORT',  probe: 'http_get',     interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s' },
-    [XChainService.XCHAIN_INDEXER]:       { portKey: 'INDEXER_API_PORT',        probe: 'http_get',     interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s', autoheal: true },
-    // The miner's API is JSON-RPC only (no GET /status route); an http_get probe 500s
-    // on every check and marks the container permanently unhealthy. It probes `health`
-    // rather than `ping` because ping always answers 200 and carries wallet readiness
-    // in its body only, so a miner stalled on credential drift or an unreachable coin
-    // node stayed healthy here; startPeriod widened to cover wallet prep,
-    // which the probe now judges instead of ignoring.
-    [XChainService.XCHAIN_REGTEST_MINER]: { portKey: 'REGTEST_MINER_API_PORT',  probe: 'jsonrpc_health', interval: '15s', timeout: '5s', retries: 3, startPeriod: '60s' },
-    // The hub probes `health`, not `ping`: ping is a bare SELECT 1, while health 503s
-    // on a tripped DB breaker, a stale oracle round, and consensus-input alerting. A
-    // hub that had stopped producing usable consensus data read healthy through the
-    // narrow probe. Deliberately no autoheal: oracle staleness is usually
-    // upstream, where a restart flaps the container and disrupts in-flight rounds.
-    // Both this and the explorer's probe race a SELECT 1 against MariaDB and 503
-    // when it loses, so both windows cover the DB container's own 60s start period
-    // rather than the 45s each was given from its own boot time.
-    [HUB_MODULE_NAME]:                    { portKey: 'HUB_PORT',                probe: 'jsonrpc_health', interval: '15s', timeout: '5s', retries: 3, startPeriod: DEPENDENCY_HEALTH_START_PERIOD },
-    [EXPLORER_MODULE_NAME]:               { portKey: 'EXPLORER_API_PORT_HTTP',  probe: 'jsonrpc_ping', interval: '15s', timeout: '5s', retries: 3, startPeriod: DEPENDENCY_HEALTH_START_PERIOD },
-    // sync's startPeriod covers MAX_HUB_WAIT_MS (xchain-sync/src/config.js, default
-    // 300000ms), not just process boot. /health answers 503 'starting' for the
-    // whole hub wait instead of reporting healthy with zero pollers running, and at
-    // 45s + 3x15s the container would flip UNHEALTHY at ~90s
-    // on any stack whose hub takes longer to come up. Docker ends the start period
-    // on the first passing check, so the wider window costs nothing once sync is up,
-    // and a hub that never arrives is not silently tolerated either: _waitForHub
-    // exits non-zero at MAX_HUB_WAIT_MS and the restart policy takes over. Widen
-    // both together if MAX_HUB_WAIT_MS is raised.
-    [SYNC_MODULE_NAME]:                   { portKey: 'SYNC_API_PORT',           probe: 'http_get',     path: '/health', interval: '15s', timeout: '5s', retries: 3, startPeriod: '300s' }
-    // xchain-e2e-test: one-shot execution container, never gets --restart, healthcheck not applicable
-    // coin nodes (node module): managed by NodeService / crypto_nodes; not built via buildAndUp,
-    //   so buildHealthcheckArgs never runs for them. Their probe is BAKED INTO THE IMAGE instead
-    //   (HEALTHCHECK in crypto_nodes/<coin>/Dockerfile, an RPC getblockchaininfo ping), which is
-    //   why there is no entry here. Deliberately no autoheal either, mirroring the utxo-tracker
-    //   line above: a wedged daemon usually means corrupt state a blind restart re-enters.
-    // database (mariadb): managed by DatabaseService with its own health tooling
-}
-
-// Build the --health-* flags for a service container's docker run invocation.
-// Returns an empty array when no healthcheck is configured for the module
-// (or when the required port env-var is missing), so callers are always safe.
-// Resolve the healthcheck grace window, allowing a per-service env override.
-// A fresh install starts the container (with this window already counting down)
-// and THEN restores its bootstrap archive -- installModule runs
-// ensureBootstrapUtxoTracker / ensureBootstrapMariaDb AFTER buildAndUp -- which
-// on a large chain takes many minutes, far past the default 60s startPeriod, so
-// the container is marked cosmetically unhealthy mid-restore. An install
-// holds the command lock, which already keeps `autoheal` from firing (no watchdog
-// restart mid-restore), but operators expecting a long restore can widen the
-// Docker grace window via XCHAIN_NODE_HEALTH_START_PERIOD_<SERVICE> (service
-// upper-cased, non-alnum -> underscore), e.g.
-// XCHAIN_NODE_HEALTH_START_PERIOD_XCHAIN_UTXO_TRACKER=900s. Accepts a value with
-// an ms/s/m/h unit, or bare seconds (900), which is normalized to '900s' before
-// it reaches docker: --health-start-period is parsed by Go's time.ParseDuration,
-// which rejects a unitless number ("missing unit in duration") and fails the
-// whole `docker run`, so the documented bare-seconds form must never be passed
-// through verbatim. Anything else is ignored and the descriptor default stands.
-function resolveStartPeriod(module, fallback) {
-    const key = 'XCHAIN_NODE_HEALTH_START_PERIOD_'
-        + String(module).toUpperCase().replace(/[^A-Z0-9]+/g, '_')
-    const raw = config.HEALTH_START_PERIOD_ENV[key]
-    if (!raw) return fallback
-    const value = raw.trim()
-    if (/^\d+(ms|s|m|h)$/.test(value)) return value
-    if (/^\d+$/.test(value)) return value + 's'
-    // Malformed override: say so rather than silently standing on the default,
-    // mirroring the loud-drift guard in buildHealthcheckArgs below.
-    logger.warn("WARNING: ignoring " + key + "=" + value
-        + ": expected bare seconds (900) or a duration with an ms/s/m/h unit (900s)")
-    return fallback
-}
-
 // LOG_LEVEL / LOG_FORMAT / METRICS_ENABLED / XCHAIN_LOG_PATCH are read by every
 // service's observability shim, and nothing carries them from the deploy host
 // into a container unless they are named here: they appear in no module config
@@ -242,46 +109,6 @@ function resolveObservabilityEnv(environmentVariables, hostEnv = config.OBSERVAB
         overlay[key] = String(raw)
     }
     return overlay
-}
-
-function buildHealthcheckArgs(module, environmentVariables) {
-    const hc = SERVICE_HEALTHCHECK[module]
-    if (!hc) return []
-
-    const port = environmentVariables[hc.portKey]
-    if (!port) {
-        // Every descriptor's portKey currently ships in ConfigService.getDefaultConfig,
-        // so this guard should never fire. If a future rename or config regression drops
-        // the key, the container would otherwise be created with NO healthcheck and no
-        // trace of why: make that drift loud at install/update time. Empty-array return
-        // is preserved so callers stay safe.
-        logger.warn("WARNING: no healthcheck for " + module + ": env " + hc.portKey + " is unset")
-        return []
-    }
-
-    let url, postData
-    if (hc.probe === 'jsonrpc_ping' || hc.probe === 'jsonrpc_health') {
-        // JSON-RPC POST; hub, explorer, and the regtest miner all speak this protocol.
-        // `ping` is bare liveness (a SELECT 1, or "the port answers"); `health` is the
-        // richer verdict that 503s on a service that is up but no longer making
-        // progress, and wget -qO- exits non-zero on that 503 exactly as it does on a
-        // dead port. Pick per descriptor: a service whose ping already carries the
-        // real verdict (explorer) stays on ping.
-        const method = hc.probe === 'jsonrpc_health' ? 'health' : 'ping'
-        url = `http://localhost:${port}/`
-        postData = `{"jsonrpc":"2.0","method":"${method}","id":1}`
-    } else {
-        // Default: plain HTTP GET on /status; descriptors override via `path`
-        // where /status is too expensive to double as a liveness probe (sync).
-        url = `http://localhost:${port}${hc.path || '/status'}`
-    }
-    return [
-        '--health-cmd',      healthcheckCommand({ url, postData, timeoutSeconds: parseInt(hc.timeout, 10), authEnv: hc.authEnv }),
-        '--health-interval', hc.interval,
-        '--health-timeout',  hc.timeout,
-        '--health-retries',  String(hc.retries),
-        '--health-start-period', resolveStartPeriod(module, hc.startPeriod)
-    ]
 }
 
 // Build the per-service docker-run port/volume/ulimit args from the

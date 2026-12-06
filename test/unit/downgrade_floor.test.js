@@ -63,6 +63,41 @@ describe('major-version downgrade floor: self-update', function () {
 
 })
 
+describe('automatic rollback refusal: self-update', function () {
+    it('refuses a same-major automatic rollback before touching git', async function () {
+        const describeCarrier = sinon.stub().rejects(new Error('automatic rollback reached git'))
+        await selfUpdate.selfUpdateAndReexec({
+            tag: 'v0.27.0',
+            childArgs: ['update'],
+            deps: {
+                env: {},
+                logger: testLogger(),
+                currentVersion: () => '0.28.2',
+                describeCarrier
+            }
+        }).then(
+            () => { throw new Error('should have rejected') },
+            err => expect(err.message).to.match(/Refusing automatic rollback.*v0\.27\.0/)
+        )
+        expect(describeCarrier.called).to.equal(false)
+    })
+
+    it('allows a named same-major rollback to reach the existing self-update policy', async function () {
+        const out = await selfUpdate.selfUpdateAndReexec({
+            tag: 'v0.27.0',
+            childArgs: ['update'],
+            explicitRelease: true,
+            deps: {
+                env: { XCHAIN_NODE_NO_SELF_UPDATE: '1' },
+                logger: testLogger(),
+                currentVersion: () => '0.28.2'
+            }
+        })
+        expect(out.reason).to.equal('disabled')
+    })
+
+})
+
 describe('major-version downgrade floor: manifest refusals', function () {
     it('refuses an explicit lower-major install before fetching its manifest', async function () {
         const axiosGet = sinon.stub()
@@ -97,6 +132,23 @@ describe('major-version downgrade floor: manifest refusals', function () {
         expect(axiosGet.calledOnce).to.equal(true)
     })
 
+    it('refuses a latest same-major rollback before fetching its manifest', async function () {
+        const axiosGet = sinon.stub().resolves({ data: { tag_name: 'v0.27.0' } })
+        const service = loadManifestService(axiosGet)
+
+        await service.resolveInstallTarget(null, {
+            fallbackToBranch: false,
+            env: {},
+            logger: testLogger(),
+            installedVersion: '0.28.2'
+        }).then(
+            () => { throw new Error('should have rejected') },
+            err => expect(err.message).to.match(/Refusing automatic rollback.*v0\.27\.0/)
+        )
+
+        expect(axiosGet.calledOnce).to.equal(true)
+    })
+
 })
 
 describe('major-version downgrade floor: overrides', function () {
@@ -105,6 +157,7 @@ describe('major-version downgrade floor: overrides', function () {
         const out = await selfUpdate.selfUpdateAndReexec({
             tag: 'v0.23.0',
             childArgs: ['update'],
+            explicitRelease: true,
             deps: {
                 env: {
                     XCHAIN_NODE_ALLOW_MAJOR_DOWNGRADE: '1',

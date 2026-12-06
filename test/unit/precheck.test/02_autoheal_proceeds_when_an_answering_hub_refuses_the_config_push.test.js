@@ -15,8 +15,9 @@ const { configStub } = require('../../helpers/config_stub')
 const { expect } = require('chai')
 const proxyquire = require('proxyquire').noCallThru()
 
-function loadPrecheck(updateHub, redact) {
+function loadPrecheck(updateHub, redact, hubAnswering = true) {
     const updateExplorer = sinon.stub().resolves()
+    const installHubModule = sinon.stub().resolves()
     const precheck = proxyquire('../../../src/precheck.js', {
         'fs': { existsSync: () => true, mkdirSync: () => {} },
         './config': configStub({
@@ -38,9 +39,9 @@ function loadPrecheck(updateHub, redact) {
         './services/version_service': { checkAllRemoteVersions: sinon.stub().resolves() },
         './services/status_service':  { getStatus: sinon.stub().resolves() },
         './services/hub_service': {
-            installHubModule: sinon.stub().resolves(),
+            installHubModule,
             updateHub,
-            isHubAnswering: sinon.stub().resolves(true)
+            isHubAnswering: sinon.stub().resolves(hubAnswering)
         },
         './services/explorer_service': { updateExplorer },
         './services/database_service': {
@@ -51,7 +52,7 @@ function loadPrecheck(updateHub, redact) {
         },
         './services/discovery_service': { scanAndRegisterModules: sinon.stub().resolves() }
     })
-    return { precheck, updateExplorer }
+    return { precheck, updateExplorer, installHubModule }
 }
 
 const refusal = () => sinon.stub().rejects(new Error('Consensus timeout for seq 324 (received 1 prepares, 0 commits, need 2)'))
@@ -62,7 +63,7 @@ describe('preCheck(): a command that does not need the hub config survives an an
         const log = sinon.stub(console, 'log')
         let result = null
         try {
-            result = await precheck.preCheck(false, true, null, true, { hubPushOptional: true })
+            result = await precheck.preCheck(false, true, null, false, { hubPushOptional: true, skipHubInstall: true })
         } finally {
             log.restore()
         }
@@ -71,6 +72,21 @@ describe('preCheck(): a command that does not need the hub config survives an an
         expect(log.args.some(a => String(a[0]).includes('refused its config push'))).to.be.true
         // The logged cause goes through redactSecrets.
         expect(log.args.some(a => String(a[0]).startsWith('R:Consensus timeout'))).to.be.true
+    })
+
+    it('does not install or restart a stopped hub and skips its push promptly', async function () {
+        const updateHub = sinon.stub().resolves()
+        const { precheck, installHubModule } = loadPrecheck(updateHub, null, false)
+        const log = sinon.stub(console, 'log')
+        try {
+            await precheck.preCheck(false, true, null, false, { hubPushOptional: true, skipHubInstall: true })
+        } finally {
+            log.restore()
+        }
+        expect(installHubModule.called).to.equal(false)
+        expect(updateHub.calledOnceWithExactly({ skipConfigPush: true })).to.equal(true)
+        expect(log.args.some(a => String(a[0]).includes('does not need the hub'))).to.equal(true)
+        expect(log.args.some(a => String(a[0]).includes('can repair the hub'))).to.equal(false)
     })
 
     it('still aborts every other command against the same hub', async function () {
@@ -127,7 +143,7 @@ describe('CLI dispatch: autoheal tells preCheck its hub push is optional @regres
     it('passes hubPushOptional for autoheal --dry-run and reaches the action', async function () {
         const deps = await run(['autoheal', '--dry-run'])
         expect(deps.preCheck.calledOnce).to.be.true
-        expect(deps.preCheck.firstCall.args[4]).to.deep.equal({ hubPushOptional: true })
+        expect(deps.preCheck.firstCall.args[4]).to.deep.equal({ hubPushOptional: true, skipHubInstall: true })
         expect(deps.action.calledOnce).to.be.true
     })
 

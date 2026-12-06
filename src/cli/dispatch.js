@@ -90,8 +90,8 @@ function skipsPreAction(actionCommand) {
 function preCheckOptionsFor(commandName, actionCommand) {
     const opts = typeof actionCommand.opts === 'function' ? actionCommand.opts() : null
     if (commandName === 'reset' && opts && opts.dbContainer) return [{ localOnly: true }]
-    // autoheal only watches decoder and indexer containers; a hub that answers but refuses the push must not block it.
-    if (commandName === 'autoheal') return [{ hubPushOptional: true }]
+    // Keep autoheal on decoder and indexer containers; never provision a stopped or missing hub for it.
+    if (commandName === 'autoheal') return [{ hubPushOptional: true, skipHubInstall: true }]
     if (updatesAPipelineService(commandName, actionCommand)) return [{ hubPushOptional: true }]
     // reset hub-checkpoints is the repair for a federation that cannot commit, so that hub's refusal must not block it.
     if (commandName === 'reset' && (actionCommand.args || [])[0] === 'hub-checkpoints') return [{ hubPushOptional: true }]

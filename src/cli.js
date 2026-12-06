@@ -102,9 +102,6 @@ const HUB_TARGETING_COMMANDS = ['install', 'update', 'recreate', 'restart', 'sta
 // working). Targeting is delegated to resolveArgs, the same classifier the
 // actions use, so the two cannot disagree about which positional is the service.
 function commandRepairsHub(commandName, actionCommand) {
-    // `autoheal` exists to restart containers that are unhealthy, the hub
-    // included, and takes no service argument to read.
-    if (commandName === 'autoheal') return true
     if (!HUB_TARGETING_COMMANDS.includes(commandName)) return false
 
     let resolved
@@ -159,7 +156,8 @@ async function maybeSelfUpdateBeforeUpdate(args, deps = {}) {
     if (selfUpdate.selfUpdateDisabled()) return { moved: false, reason: 'disabled' }
 
     let tag = null
-    if (isReleaseRef(resolved.branch)) {
+    const explicitRelease = isReleaseRef(resolved.branch)
+    if (explicitRelease) {
         tag = resolved.branch.trim()
     } else if (!resolved.branch) {
         const target = await resolveUpdateTarget()
@@ -179,6 +177,7 @@ async function maybeSelfUpdateBeforeUpdate(args, deps = {}) {
     try {
         outcome = await selfUpdate.selfUpdateAndReexec({
             tag,
+            explicitRelease,
             childArgs: selfUpdate.explicitUpdateArgs(resolved, tag),
             deps: { ...(deps.selfUpdateDeps || {}), commandLock: release }
         })

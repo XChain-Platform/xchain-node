@@ -60,6 +60,7 @@ const appConfig = require('../config')
 const config = require('../config');
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
+const { bootCreatableMigrations } = require('./migration_precondition_service/boot_creatable')
 const {
     migrationDeclaresDeployPrecondition,
     migrationMode,
@@ -181,6 +182,18 @@ async function resolveCheckedDatabaseName(module, coin, network, deps) {
     }
 }
 
+function exemptBootCreatable(module, missing, deps) {
+    if (module !== XChainService.XCHAIN_INDEXER || !missing.length) return missing
+    const classify = deps.bootCreatableMigrations || bootCreatableMigrations
+    const bootCreatable = classify(migrationsDirOf(getModuleTmpDir(module)), missing)
+    const exempt = new Set(bootCreatable)
+    for (const file of bootCreatable) {
+        logger.info(`Migration precondition guard: ${file} only creates tables declared in the target's ` +
+            'src/sql; the target indexer boot creates them and records the file.')
+    }
+    return missing.filter(file => !exempt.has(file))
+}
+
 /**
  * Refuses (throws) when the source tree about to be deployed declares a migration
  * as a startup precondition that the target database has not applied.
@@ -234,7 +247,7 @@ async function assertRequiredMigrationsApplied(module, coin, network, branch = n
     // renamed file recorded under its old name is not refused as missing.
     const renames = readTargetLedgerRenames(module, deps)
     const applied = rekeyApplied(result.applied, renames)
-    const missing = required.filter(f => !applied.has(f))
+    const missing = exemptBootCreatable(module, required.filter(f => !applied.has(f)), deps)
     if (missing.length) {
         // The blast radius subtracts only recorded names: the runner still executes a file the schema matches,
         // unless its MIGRATION_PRECONDITIONS entry baselines it (see recorded_ledger.js), so the list can overcount.
@@ -256,6 +269,7 @@ module.exports = {
     migrationDeclaresDeployPrecondition,
     migrationMode,
     listDeployPreconditionMigrations,
+    bootCreatableMigrations,
     pendingManualMigrations,
     runningBuildSupportsPerFileMigrations,
     readRunningBuildMigrationStatus,

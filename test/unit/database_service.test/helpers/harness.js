@@ -124,6 +124,7 @@ function makeStubs(overrides = {}) {
         generatePassword: sinon.stub().returns('test-generated-pass'),
         assertNoHostPortConflicts: sinon.stub().resolves(),
         assertNoDbCredentialDrift: sinon.stub().resolves([]),
+        assertNoHubDbCredentialDrift: sinon.stub().resolves([]),
         ...overrides
     }
 }
@@ -233,6 +234,7 @@ function makeOperationalStubs(stubs) {
         // the drift-refusal case below overrides this stub.
         './db_credential_drift': {
             assertNoDbCredentialDrift: stubs.assertNoDbCredentialDrift,
+            assertNoHubDbCredentialDrift: stubs.assertNoHubDbCredentialDrift,
             isDbCredentialDriftError: (err) => !!err && err.code === 'DB_CREDENTIAL_DRIFT'
         },
         './credentials_service': {

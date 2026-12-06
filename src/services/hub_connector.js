@@ -42,7 +42,8 @@ function rpcErrorExcerpt(data) {
 function missingResultFailure(url, response) {
     const status = response.status ? 'HTTP ' + response.status + ' ' : '';
     const nonJson = typeof response.data === 'string' && response.data ? ' (non-JSON body)' : '';
-    return url + ' → ' + status + 'with no JSON-RPC result' + rpcErrorExcerpt(response.data) + nonJson;
+    const missing = response.data && response.data.result === null ? 'a null' : 'no';
+    return url + ' → ' + status + 'with ' + missing + ' JSON-RPC result' + rpcErrorExcerpt(response.data) + nonJson;
 }
 
 // Why one endpoint attempt failed. The HTTP STATUS leads when there is one:
@@ -51,6 +52,9 @@ function missingResultFailure(url, response) {
 // malformed request rather than a missing HUB_API_KEY. A request cut off by its
 // own deadline reaches here as a bare cancellation, so it is named for what it was.
 function transportFailure(url, err, expired, ms) {
+    if (err.response && err.response.data && err.response.data.result === null) {
+        return missingResultFailure(url, err.response);
+    }
     if (expired && !err.response) {
         return url + ' → timeout: no complete response within ' + ms + 'ms';
     }
@@ -124,13 +128,13 @@ class HubConnector {
                 let headers = {};
                 if(config.HUB_API_KEY) headers['x-api-key'] = config.HUB_API_KEY;
                 let response = await axios.post(url, data, { timeout: attemptMs, headers, signal: expiry });
-                if(response.data && response.data.result !== undefined){
+                if(response.data && response.data.result !== undefined && response.data.result !== null){
                     this._lastGoodIdx = idx;
                     return response.data.result;
                 }
                 this.recordFailure(missingResultFailure(url, response), response.status || null);
             } catch(err){
-                if(err.response && err.response.data && err.response.data.result !== undefined){
+                if(err.response && err.response.data && err.response.data.result !== undefined && err.response.data.result !== null){
                     degraded = err.response.data.result;
                 } else {
                     // Unreachable, cut off by its deadline, or answered with a status
@@ -184,7 +188,9 @@ class HubConnector {
             this.recordFailure('hub refused config push → ' + text);
             return false;
         }
-        return result !== null;
+        if(result && typeof result === 'object' && result.status === 'success') return true;
+        if(result !== null) this.recordFailure('hub returned an unexpected updateconfig result');
+        return false;
     }
 }
 

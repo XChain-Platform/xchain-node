@@ -158,7 +158,7 @@ describe('moduleOperations', function () {
 
         it('reports a shared service that is not installed as skipped, not as a failure', async function () {
             const stubs = makeStubs()
-            stubs.db.getModuleContainer.callsFake(async (module) => module === 'xchain-sync' ? null : 'container-id-123')
+            stubs.db.getModuleContainerStrict.callsFake(async (module) => module === 'xchain-sync' ? null : 'container-id-123')
             const ops = loadOperations(stubs)
             const warn = sinon.stub(console, 'warn')
             const log = sinon.stub(console, 'log')
@@ -186,7 +186,7 @@ describe('moduleOperations', function () {
         // that mattered.
         it('collapses the absent services into one line under `all`, and keeps the per-service warning for a targeted update', async function () {
             const stubs = makeStubs()
-            stubs.db.getModuleContainer.callsFake(async (module) => module === 'xchain-hub' ? 'container-id-123' : null)
+            stubs.db.getModuleContainerStrict.callsFake(async (module) => module === 'xchain-hub' ? 'container-id-123' : null)
             const ops = loadOperations(stubs)
             const warn = sinon.stub(console, 'warn')
             const log = sinon.stub(console, 'log')
@@ -270,7 +270,7 @@ describe('moduleOperations', function () {
 
         it('does not install a coin node that is absent under `all`, but still recreates one on a targeted update', async function () {
             const stubs = makeStubs()
-            stubs.db.getModuleContainer.callsFake(async (module) => module === 'xchain-hub' ? 'container-id-123' : null)
+            stubs.db.getModuleContainerStrict.callsFake(async (module) => module === 'xchain-hub' ? 'container-id-123' : null)
             const ops = loadOperations(stubs)
             const log = sinon.stub(console, 'log')
             const warn = sinon.stub(console, 'warn')

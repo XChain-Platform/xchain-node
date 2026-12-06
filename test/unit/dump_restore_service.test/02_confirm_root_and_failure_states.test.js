@@ -1,150 +1,8 @@
 /* Copyright © 2025-2026 Dankest, LLC; SPDX-License-Identifier: AGPL-3.0-or-later */
 'use strict'
+// Confirmation, the root probe, and what each failed step reports.
 
-const { expect } = require('chai')
-const sinon = require('sinon')
-const fs = require('fs')
-const os = require('os')
-const path = require('path')
-const zlib = require('zlib')
-const { EventEmitter } = require('events')
-const { PassThrough } = require('stream')
-const config = require('../../src/config')
-const { createDumpRestore } = require('../../src/services/dump_restore_service')
-const { dispatchSettings } = require('../../src/cli/dispatch')
-
-const SERVICE = config.XChainService.XCHAIN_INDEXER
-const DATABASE = 'XChain_BTC_Testnet_Indexer'
-const USER = 'xchain_indexer_bitcoin_testnet'
-const COMPLETE_DUMP = 'CREATE TABLE blocks (block_index BIGINT);\n-- Dump completed on 2026-11-22 12:00:00\n'
-
-function makeFile(directory, name, contents = COMPLETE_DUMP, gzip = true) {
-    const file = path.join(directory, name)
-    fs.writeFileSync(file, gzip ? zlib.gzipSync(contents) : contents)
-    return file
-}
-
-async function expectRefusal(promise, pattern) {
-    let failure = null
-    try { await promise } catch (err) { failure = err }
-    expect(failure).to.be.instanceOf(Error)
-    expect(failure.message).to.match(pattern)
-}
-
-function fakeChild(onInput) {
-    const child = new EventEmitter()
-    child.stdin = new PassThrough()
-    child.stdout = new PassThrough()
-    child.stderr = new PassThrough()
-    const chunks = []
-    child.stdin.on('data', chunk => chunks.push(chunk))
-    child.stdin.on('finish', () => {
-        onInput(Buffer.concat(chunks).toString(), child)
-        child.stdout.end()
-        child.stderr.end()
-        setImmediate(() => child.emit('close', child.exitCode || 0))
-    })
-    return child
-}
-
-function harness(overrides = {}) {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-dump-restore-'))
-    const events = []
-    const spawns = []
-    const logs = []
-    const clearHubPriceIngestWatermark = sinon.stub()
-    const recordReindex = sinon.stub()
-    const spawn = sinon.stub().callsFake((file, args, options) => {
-        spawns.push({ file, args, options })
-        return fakeChild((input, child) => {
-            if (args.includes(DATABASE)) {
-                events.push('stream')
-                return
-            }
-            if (/DROP DATABASE/.test(input)) events.push('drop-create')
-            if (/GRANT ALL PRIVILEGES/.test(input)) events.push('grant')
-            if (/information_schema\.tables/.test(input)) child.stdout.write('17\n')
-            if (/MAX\(block_index\)/.test(input)) child.stdout.write('325\t882001\n')
-        })
-    })
-    const deps = {
-        config,
-        spawn,
-        db: { getModuleContainerStrict: sinon.stub().resolves('service-container') },
-        getDefaultConfig: sinon.stub().resolves({
-            INDEXER_DB_NAME: DATABASE,
-            INDEXER_DB_USER: USER
-        }),
-        getModuleDatabaseName: sinon.stub().returns(DATABASE),
-        getDatabaseContainerId: sinon.stub().resolves('database-container'),
-        askMariadbRootPassword: sinon.stub().resolves('root-secret'),
-        stopModuleContainer: sinon.stub().callsFake(async () => { events.push('stop') }),
-        stopContainer: sinon.stub(),
-        startContainer: sinon.stub().callsFake(async () => { events.push('restart') }),
-        getContainerStopSettings: sinon.stub(),
-        confirmDestructiveReset: sinon.stub().resolves(true),
-        logger: { info: message => {
-            logs.push(message)
-            if (message.startsWith('Verified ')) events.push('verify')
-        } },
-        clearHubPriceIngestWatermark,
-        recordReindex
-    }
-    Object.assign(deps, overrides)
-    return {
-        directory, deps, events, spawns, logs,
-        restoreDump: createDumpRestore(deps),
-        clearHubPriceIngestWatermark, recordReindex
-    }
-}
-
-describe('DumpRestoreService', function validationTests() {
-    it('classifies restore-dump as a lock-holding mutating command', function () {
-        expect(dispatchSettings(config).mutatingCommands).to.include('restore-dump')
-    })
-
-    it('refuses a missing file', async function () {
-        const h = harness()
-        await expectRefusal(h.restoreDump(SERVICE, 'bitcoin', 'testnet', {
-            file: path.join(h.directory, `${DATABASE}.missing.sql.gz`), yes: true
-        }), /file not found/)
-    })
-
-    it('refuses a file without the .sql.gz suffix', async function () {
-        const h = harness()
-        const file = makeFile(h.directory, `${DATABASE}.stamp.sql`, COMPLETE_DUMP, false)
-        await expectRefusal(h.restoreDump(SERVICE, 'bitcoin', 'testnet', { file, yes: true }),
-            /must end in \.sql\.gz/)
-    })
-
-    it('refuses a corrupt gzip stream', async function () {
-        const h = harness()
-        const file = makeFile(h.directory, `${DATABASE}.stamp.sql.gz`, 'not gzip', false)
-        await expectRefusal(h.restoreDump(SERVICE, 'bitcoin', 'testnet', { file, yes: true }),
-            /gzip integrity check failed/)
-    })
-
-    it('refuses a gzip whose decompressed tail has no completion marker', async function () {
-        const h = harness()
-        const file = makeFile(h.directory, `${DATABASE}.stamp.sql.gz`, 'CREATE TABLE blocks (id INT);\n')
-        await expectRefusal(h.restoreDump(SERVICE, 'bitcoin', 'testnet', { file, yes: true }),
-            /no final '-- Dump completed' line/)
-    })
-
-    it('refuses a dump named for another database', async function () {
-        const h = harness()
-        const file = makeFile(h.directory, 'XChain_DOGE_Testnet_Indexer.stamp.sql.gz')
-        await expectRefusal(h.restoreDump(SERVICE, 'bitcoin', 'testnet', { file, yes: true }),
-            /expected XChain_BTC_Testnet_Indexer/)
-    })
-
-    it('refuses mainnet unless --allow-mainnet is separately present', async function () {
-        const h = harness()
-        await expectRefusal(h.restoreDump(SERVICE, 'bitcoin', 'mainnet', {
-            file: path.join(h.directory, 'unused.sql.gz'), yes: true
-        }), /without --allow-mainnet/)
-    })
-})
+const { expect, sinon, EventEmitter, PassThrough, config, SERVICE, DATABASE, makeFile, expectRefusal, fakeChild, harness } = require('./helpers/index.js')
 
 async function refusesHeadlessRunWithoutYes() {
     const h = harness()
@@ -158,7 +16,7 @@ async function refusesHeadlessRunWithoutYes() {
 }
 
 async function namesTheRestoreWhenHeadlessWithoutYes() {
-    const { confirmDestructiveReset } = require('../../src/operations/module_operations/repo_refs')
+    const { confirmDestructiveReset } = require('../../../src/operations/module_operations/repo_refs')
     const h = harness({ confirmDestructiveReset })
     const file = makeFile(h.directory, `${DATABASE}.stamp.sql.gz`)
     const saved = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
@@ -312,6 +170,39 @@ async function namesTheImportErrorAndTheStoppedState() {
     expect(h.deps.startContainer.called).to.equal(false)
 }
 
+async function importEpipeDoesNotMaskTheMariadbError() {
+    // MariaDB exits on its first bad statement while the dump is still
+    // streaming: the stdin write fails with EPIPE before the process closes.
+    let importStdin = null
+    const spawn = sinon.stub().callsFake((file, args) => {
+        if (!args.includes(DATABASE)) return fakeChild(() => {})
+        const child = new EventEmitter()
+        child.stdin = new PassThrough()
+        child.stdout = new PassThrough()
+        child.stderr = new PassThrough()
+        importStdin = child.stdin
+        setTimeout(() => {
+            child.stderr.write("ERROR 1146 (42S02) at line 2: Table 'x' doesn't exist\n")
+            setTimeout(() => child.emit('close', 1), 20)
+        }, 10)
+        return child
+    })
+    const realPipeline = require('stream/promises').pipeline
+    const pipeline = (...streams) => streams[streams.length - 1] === importStdin
+        ? new Promise((resolve, reject) => setImmediate(() => reject(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))))
+        : realPipeline(...streams)
+    const h = harness({ spawn, pipeline })
+    const file = makeFile(h.directory, `${DATABASE}.stamp.sql.gz`)
+    let failure = null
+    try { await h.restoreDump(SERVICE, 'bitcoin', 'testnet', { file, yes: true }) } catch (err) { failure = err }
+    expect(failure).to.be.instanceOf(Error)
+    expect(failure.message).to.match(/exit 1: ERROR 1146 /)
+    expect(failure.message).to.not.match(/EPIPE/)
+    expect(failure.message).to.match(new RegExp(`${SERVICE} \\(bitcoin testnet\\) was left stopped`))
+    expect(h.deps.stopModuleContainer.calledOnce).to.equal(true)
+    expect(h.deps.startContainer.called).to.equal(false)
+}
+
 async function namesTheStateWhenTheRestartFails() {
     const h = harness({ startContainer: sinon.stub().rejects(new Error('docker start failed')) })
     const file = makeFile(h.directory, `${DATABASE}.stamp.sql.gz`)
@@ -333,6 +224,7 @@ async function proceedsOnTheFallbackRootWithoutContainerEnv() {
 describe('DumpRestoreService', function executionTests() {
     it('names the stopped service and the uncertain database when DROP fails after the stop', namesTheStoppedServiceWhenDropFails)
     it('reports the MariaDB import error and that the service stays stopped', namesTheImportErrorAndTheStoppedState)
+    it('keeps the MariaDB error when the stdin pipe fails with EPIPE first', importEpipeDoesNotMaskTheMariadbError)
     it('names the restored database and the down service when the restart fails', namesTheStateWhenTheRestartFails)
     it('proceeds when root resolves from the fallback credential, not the container env', proceedsOnTheFallbackRootWithoutContainerEnv)
     it('refuses before stopping anything when MariaDB denies root', refusesBeforeStoppingWhenRootIsDenied)

@@ -273,6 +273,8 @@ module.exports = {
     get XCHAIN_NODE_STOP_TIMEOUT_SECONDS() { return process.env.XCHAIN_NODE_STOP_TIMEOUT_SECONDS },
     get XCHAIN_NODE_TELEMETRY_URL() { return process.env.XCHAIN_NODE_TELEMETRY_URL },
     get XCHAIN_NODE_UPDATE_TARGET() { return process.env.XCHAIN_NODE_UPDATE_TARGET },
+    get XCHAIN_SPEND_HALT() { return process.env.XCHAIN_SPEND_HALT },
+    get XCHAIN_SPEND_HALT_FILE() { return process.env.XCHAIN_SPEND_HALT_FILE },
     set XCHAIN_NODE_NO_BOOTSTRAP(value) { process.env.XCHAIN_NODE_NO_BOOTSTRAP = value },
     set XCHAIN_NODE_UPDATE_TARGET(value) { process.env.XCHAIN_NODE_UPDATE_TARGET = value },
     hostEnv() { return process.env },

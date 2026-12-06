@@ -23,6 +23,8 @@ const sinon      = require('sinon')
 const { expect } = require('chai')
 const proxyquire = require('proxyquire').noCallThru()
 
+const TARGET_COMMIT = 'a'.repeat(40)
+
 function load(dataDir) {
     return proxyquire('../../src/services/self_update_service', {
         '../config': configStub({ dataDir })
@@ -69,12 +71,22 @@ function tearDownSelfUpdate() {
     sinon.restore()
 }
 
+// Serves git answers for a correctly named annotated v0.15.2 whose commit carries 0.15.2.
+function releaseTagAnswers() {
+    return {
+        'cat-file -t refs/tags/v0.15.2': 'tag\n',
+        'cat-file tag refs/tags/v0.15.2': `object ${TARGET_COMMIT}\ntype commit\ntag v0.15.2\n\nRelease v0.15.2\n`,
+        'rev-parse --verify refs/tags/v0.15.2^{commit}': `${TARGET_COMMIT}\n`,
+        [`show ${TARGET_COMMIT}:package.json`]: '{"version":"0.15.2"}\n'
+    }
+}
+
 function deps(overrides = {}) {
     return {
         env, logger, root: workDir,
         currentVersion: () => '0.12.3',
         describeCarrier: sinon.stub().resolves({ isRepo: true, commit: 'c'.repeat(40), dirty: [] }),
-        execFile: fakeExec(),
+        execFile: fakeExec(releaseTagAnswers()),
         verifyGitTagSignature: sinon.stub().returns({ fingerprint: 'F'.repeat(40) }),
         signatureCheckDisabled: () => false,
         spawn: sinon.stub().returns(fakeChild(0)),
@@ -168,9 +180,9 @@ describe('SelfUpdateService', function () {
             expect(calls[0].slice(0, 1).concat(calls[0].slice(3))).to.deep.equal(['git', 'fetch', '--tags', '--force', '--quiet', 'origin'])
             expect(d.verifyGitTagSignature.calledWith(sinon.match({ tag: 'v0.15.2', repoDir: workDir }))).to.equal(true)
             expect(d.verifyGitTagSignature.calledAfter(d.execFile)).to.equal(true)
-            expect(calls[1].slice(3)).to.deep.equal(['checkout', '--detach', '--quiet', 'v0.15.2'])
-            expect(calls[2][0]).to.equal('npm')
-            expect(calls[2]).to.include('install')
+            expect(calls[5].slice(3)).to.deep.equal(['checkout', '--detach', '--quiet', TARGET_COMMIT])
+            expect(calls[6][0]).to.equal('npm')
+            expect(calls[6]).to.include('install')
             expect(adopt.calledOnceWithExactly(commandLock)).to.equal(true)
             expect(adopt.calledBefore(d.spawn)).to.equal(true)
 
@@ -228,12 +240,48 @@ describe('SelfUpdateService', function () {
         })
 
         it('puts the previous commit back when npm install fails', async function () {
-            const d = deps({ execFile: fakeExec({ npm: new Error('ERESOLVE') }) })
+            const d = deps({ execFile: fakeExec({ ...releaseTagAnswers(), npm: new Error('ERESOLVE') }) })
             let err = null
             try { await svc.selfUpdateAndReexec({ tag: 'v0.15.2', childArgs: ['update'], deps: d }) } catch (e) { err = e }
             expect(err.message).to.match(/npm install failed/)
             const last = d.execFile.calls[d.execFile.calls.length - 1]
             expect(last.slice(3)).to.deep.equal(['checkout', '--detach', '--quiet', 'c'.repeat(40)])
+            expect(d.spawn.called).to.equal(false)
+        })
+    })
+})
+
+describe('SelfUpdateService', function () {
+    beforeEach(setUpSelfUpdate)
+    afterEach(tearDownSelfUpdate)
+
+    describe('selfUpdateAndReexec()', function () {
+        it('refuses a signed tag object reached through a different tag name', async function () {
+            const d = deps({ execFile: fakeExec({
+                'cat-file -t refs/tags/v0.15.2': 'tag\n',
+                'cat-file tag refs/tags/v0.15.2': 'object ' + 'a'.repeat(40) + '\ntype commit\ntag v0.14.0\n\nOld release\n'
+            }) })
+            let err = null
+            try { await svc.selfUpdateAndReexec({ tag: 'v0.15.2', childArgs: ['update'], deps: d }) } catch (e) { err = e }
+            expect(err.message).to.match(/v0\.14\.0/)
+            expect(d.execFile.calls.some(c => c.includes('checkout'))).to.equal(false)
+            expect(d.spawn.called).to.equal(false)
+        })
+
+        it('refuses a tag whose commit carries a different package version even when signature checks are off', async function () {
+            const d = deps({
+                execFile: fakeExec({
+                    'cat-file -t refs/tags/v0.15.2': 'commit\n',
+                    'rev-parse --verify refs/tags/v0.15.2^{commit}': `${TARGET_COMMIT}\n`,
+                    [`show ${TARGET_COMMIT}:package.json`]: '{"version":"0.14.0"}\n'
+                }),
+                verifyGitTagSignature: sinon.stub().throws(new Error('gpg is not installed')),
+                signatureCheckDisabled: () => true
+            })
+            let err = null
+            try { await svc.selfUpdateAndReexec({ tag: 'v0.15.2', childArgs: ['update'], deps: d }) } catch (e) { err = e }
+            expect(err.message).to.match(/package\.json version 0\.14\.0/)
+            expect(d.execFile.calls.some(c => c.includes('checkout'))).to.equal(false)
             expect(d.spawn.called).to.equal(false)
         })
     })

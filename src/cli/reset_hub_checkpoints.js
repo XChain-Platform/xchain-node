@@ -24,6 +24,7 @@ const { stopModuleContainer } = require('../services/stop_budget_service')
 const { statusChanged } = require('../services/status_service')
 const { askMariadbRootPassword } = require('../services/database_service')
 const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
+const { tableExistsForNamesSql } = require('../db/information_schema')
 
 const HUB_CHECKPOINT_TABLES = Object.freeze([
     'state_checkpoints', 'snapshot_checkpoints', 'anchor_published_checkpoints'
@@ -56,8 +57,9 @@ function commandOutput(result) {
 function dockerName(container) {
     return String(container.Names || container.Name || '').replace(/^\//, '')
 }
-function running(container) {
-    return String(container.State || '').toLowerCase() === 'running'
+const DOWN_STATES = new Set(['created', 'dead', 'exited'])
+function live(container) {
+    return !DOWN_STATES.has(String(container.State || '').toLowerCase())
 }
 function safeDatabaseName(value, label) {
     const name = String(value || '')
@@ -106,25 +108,37 @@ async function containerEnvironment(container, deps) {
     }).filter(Boolean))
 }
 // The password rides MYSQL_PWD through docker exec -e, never argv (utils/docker_mariadb.js).
-async function databaseTool(stack, script, database, table, deps) {
+async function databaseTool(stack, script, database, table, deps, query) {
     const id = stack.database.ID || dockerName(stack.database)
-    return deps.execFileAsync('docker', dockerMariadbArgs(id, ['sh', '-c', script, 'sh', database, table]),
+    const command = ['sh', '-c', script, 'sh', database, table]
+    if (query !== undefined) command.push(query)
+    return deps.execFileAsync('docker', dockerMariadbArgs(id, command),
         { env: mariadbEnv(deps.mariadbPassword) })
 }
-const SHOW_TABLE = 'exec mariadb-show -u root "$1" "$2"'
+const PROBE_TABLE = 'exec mariadb -u root -N -B -e "$3"'
 const REBUILD_TABLE = 'f=$(mktemp) || exit 1; trap \'rm -f "$f"\' EXIT; '
     + 'mariadb-dump -u root --no-data "$1" "$2" >"$f" && mariadb -u root "$1" <"$f"'
 
 async function tablePresent(stack, database, table, deps) {
+    const checkedDatabase = safeDatabaseName(database, 'checkpoint database')
+    const checkedTable = safeDatabaseName(table, 'checkpoint table')
+    const target = `${checkedDatabase}.${checkedTable}`
+    const query = tableExistsForNamesSql(checkedDatabase, checkedTable)
+    let result
     try {
-        const result = await databaseTool(stack, SHOW_TABLE, database, table, deps)
-        return commandOutput(result).split(/\s+/).includes(table)
+        result = await databaseTool(stack, PROBE_TABLE, checkedDatabase, checkedTable, deps, query)
     } catch (err) {
-        // A refused login is not a missing table; reading it as one sent operators hunting a table that exists.
-        const detail = String((err && (err.stderr || err.message)) || err)
+        const detail = String((err && (err.stderr || err.message)) || err).trim()
         if (/Access denied/i.test(detail)) throw new Error('reset hub-checkpoints: the database refused the root login')
-        return false
+        throw new Error(`reset hub-checkpoints: could not check ${target} (${detail || 'database command failed'}); nothing was stopped`)
     }
+    const stderr = String((result && result.stderr) || '').trim()
+    if (/Access denied/i.test(stderr)) throw new Error('reset hub-checkpoints: the database refused the root login')
+    const answer = commandOutput(result).trim()
+    if (answer === '1') return true
+    if (answer === '0') return false
+    const detail = stderr || `stdout ${JSON.stringify(answer)}`
+    throw new Error(`reset hub-checkpoints: unexpected answer checking ${target} (${detail}); nothing was stopped`)
 }
 
 function resetTables(withCapabilities) {
@@ -173,10 +187,17 @@ function serviceFor(container, deps) {
 }
 
 async function stopContainers(containers, stopped, deps) {
-    for (const container of containers.filter(running)) {
+    for (const container of containers.filter(live)) {
         const id = container.ID || dockerName(container)
-        await deps.stopModuleContainer(deps.stopContainer, serviceFor(container, deps), '', '', id,
-            undefined, deps.getContainerStopSettings)
+        const state = String(container.State || 'unknown').toLowerCase()
+        if (state !== 'running') console.log(`Stopping ${dockerName(container)} reported as ${state}`)
+        try {
+            await deps.stopModuleContainer(deps.stopContainer, serviceFor(container, deps), '', '', id,
+                undefined, deps.getContainerStopSettings)
+        } catch (err) {
+            const detail = (err && err.message) || String(err)
+            throw new Error(`${dockerName(container)}: ${detail}`)
+        }
         stopped.push(container)
     }
 }
@@ -189,6 +210,26 @@ async function startContainers(containers, failures, deps) {
             failures.push(`${dockerName(container)} (${(err && err.message) || String(err)})`)
         }
     }
+}
+
+async function refreshStatus(deps) {
+    try {
+        await deps.statusChanged()
+    } catch (err) {
+        console.log(`  WARNING: could not refresh service status (${(err && err.message) || String(err)})`)
+    }
+}
+
+async function abortBeforeAnyWipe(kind, err, stopped, deps) {
+    const failures = []
+    await startContainers(stopped, failures, deps)
+    console.log(`Aborted: ${kind} failed to stop (${(err && err.message) || String(err)}). No data was touched.`)
+    if (stopped.length > 0) {
+        console.log(`  Restarted ${stopped.length - failures.length} of ${stopped.length} already-stopped service(s).`)
+    }
+    if (failures.length > 0) console.log(`  STILL DOWN, start by hand: ${failures.join(', ')}`)
+    if (stopped.length > 0) await refreshStatus(deps)
+    return false
 }
 
 function stackHubs(stacks) {
@@ -233,16 +274,12 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
     try {
         await stopContainers(stackHubs(stacks), hubs, deps)
     } catch (err) {
-        await startContainers(hubs, restartFailures, deps)
-        console.log(`Aborted: a rail hub failed to stop (${(err && err.message) || String(err)}). No data was touched.`)
-        return false
+        return abortBeforeAnyWipe('a rail hub', err, hubs, deps)
     }
     try {
         await stopContainers(stacks.flatMap(stack => stack.mirrors), mirrors, deps)
     } catch (err) {
-        await startContainers(mirrors.concat(hubs), restartFailures, deps)
-        console.log(`Aborted: a checkpoint mirror failed to stop (${(err && err.message) || String(err)}). No data was touched.`)
-        return false
+        return abortBeforeAnyWipe('a checkpoint mirror', err, mirrors.concat(hubs), deps)
     }
     let failure = null
     try { await rebuildCheckpointTables(stacks, tables, deps) } catch (err) { failure = err }

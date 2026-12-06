@@ -23,6 +23,7 @@ const { PassThrough } = require('stream')
 
 let { XChainService, SEP, BOOTSTRAP_BASE_URL } = require('../../config')
 const { BOOTSTRAP_SIG_SUFFIX } = require('./archive_signing')
+const { archiveStampMatch, parseArchiveStampMs } = require('./archive_stamp')
 let { startProgress, ensureDirWritable } = require('./workspace')
 const { getLogger } = require('../../observability/logger')
 let logger = getLogger()
@@ -54,15 +55,10 @@ function archiveUrlWithoutQuery(archiveUrl) {
 // archive of unknown age; the installer has no other clock to fall back on,
 // so an unreadable stamp is warned about rather than trusted.
 function bootstrapArchiveAgeDays(archiveUrl, now = Date.now()) {
-    const stamp = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(path.basename(archiveUrlWithoutQuery(archiveUrl)))
-    if (!stamp) return null
-    const [y, mo, d, h, mi, s] = stamp.slice(1).map(Number)
-    const published = Date.UTC(y, mo - 1, d, h, mi, s)
-    const back = new Date(published)
-    const exact = Number.isFinite(published)
-        && back.getUTCFullYear() === y && back.getUTCMonth() === mo - 1 && back.getUTCDate() === d
-        && back.getUTCHours() === h && back.getUTCMinutes() === mi && back.getUTCSeconds() === s
-    if (!exact) return Infinity
+    const fileName = path.basename(archiveUrlWithoutQuery(archiveUrl))
+    if (!archiveStampMatch(fileName)) return null
+    const published = parseArchiveStampMs(fileName)
+    if (published === null) return Infinity
     const days = Math.floor((now - published) / 86400000)
     return days >= 0 ? days : null
 }

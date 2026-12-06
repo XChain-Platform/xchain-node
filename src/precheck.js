@@ -228,7 +228,7 @@ async function installHubAtRef(moduleRef, installTarget = null) {
     }
 }
 
-async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOptional = false) {
+async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOptional = false, skipHubInstall = false) {
     // Only push local config to the hub/explorer for state-changing commands.
     // Read-only commands (ps, tail, logs, …) pass syncHubConfig=false to skip
     // this step. The updateconfig round-trip can be slow on multi-coin nodes and
@@ -252,7 +252,7 @@ async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOpti
     // cannot repair one still fails, now naming the command that can.
     if (syncHubConfig) {
         const hubAnswering = await hubAnswersNow()
-        const skipHubPush  = !hubAnswering && repairsHub
+        const skipHubPush  = !hubAnswering && (repairsHub || skipHubInstall)
 
         let firstErr = null
         try { await updateHub({ skipConfigPush: skipHubPush }) } catch (err) { firstErr = err }
@@ -260,7 +260,8 @@ async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOpti
 
         if (skipHubPush) {
             console.log("Warning: the xchain-hub is not answering, so its config push was skipped. " +
-                "This command can repair the hub, so it continues; the next command that runs against a " +
+                (skipHubInstall ? "This command does not need the hub, so it continues; " : "This command can repair the hub, so it continues; ") +
+                "the next command that runs against a " +
                 "healthy hub pushes the config.")
             if (firstErr) console.log(redactSecrets(firstErr))
             return true
@@ -296,7 +297,7 @@ async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOpti
 // `localOnly` stops after the docker and directory checks, for a reset aimed at a stack this CLI did not install
 // (`reset --db-container`): no bundled DB provisioning, no module scan, no hub install, no hub or explorer push.
 async function preCheck(checkVersions = false, syncHubConfig = true, moduleRef = null, repairsHub = false,
-    { localOnly = false, hubPushOptional = false, installTarget = null } = {}) {
+    { localOnly = false, hubPushOptional = false, skipHubInstall = false, installTarget = null } = {}) {
     await requireDocker()
     await warnIfContainerdStoreOnRoot()
     await warnIfMemoryLimitsUnsupported()
@@ -331,10 +332,11 @@ async function preCheck(checkVersions = false, syncHubConfig = true, moduleRef =
     // useInstalledHub, which restarts a hub whose State is 'exited'. A read-only
     // command (syncHubConfig=false: ps, tail, logs, monitor) must not change any
     // container's run state, or `ps` starts a hub the operator stopped and then
-    // prints its stale 'exited' status. Mutating commands still install here.
-    if (syncHubConfig) await installHubAtRef(moduleRef, installTarget)
+    // prints its stale 'exited' status. An unattended autoheal also skips this
+    // provisioning step so it cannot undo an operator's deliberate hub stop.
+    if (syncHubConfig && !skipHubInstall) await installHubAtRef(moduleRef, installTarget)
 
-    await pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOptional)
+    await pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOptional, skipHubInstall)
 
     return true
 }

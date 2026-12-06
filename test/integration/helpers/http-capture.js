@@ -17,18 +17,18 @@
  *
  * Usage:
  *   const capture = new HttpCapture()
- *   capture.when('http://127.0.0.1:10000').returns({ data: { result: true } })
+ *   capture.when('http://127.0.0.1:10000').returns({ data: { result: { status: 'success' } } })
  *   // Use capture.createAxiosStub() as the axios replacement
  */
 class HttpCapture {
     constructor() {
         this._history = []
         this._routes = []
-        this._defaultResponse = { data: { result: true } }
+        this._defaultResponse = { data: { result: { status: 'success' } } }
     }
 
     when(urlPattern) {
-        const route = { pattern: urlPattern, response: { data: { result: true } }, callCount: 0, failCount: 0 }
+        const route = { pattern: urlPattern, response: { data: { result: { status: 'success' } } }, callCount: 0, failCount: 0 }
         this._routes.push(route)
         return {
             returns: (response) => {
@@ -42,7 +42,7 @@ class HttpCapture {
             failsThenSucceeds: (failCount, errorOrNull, successResponse) => {
                 route.failCount = failCount
                 route.failError = errorOrNull || new Error('Request failed')
-                route.response = successResponse || { data: { result: true } }
+                route.response = successResponse || { data: { result: { status: 'success' } } }
                 return this
             }
         }

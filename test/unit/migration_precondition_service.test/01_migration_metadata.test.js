@@ -80,6 +80,10 @@ function registerMigrationModeTests({ expect, migrationMode, TAGGED }) {
             expect(migrationMode('-- xchain:migration mode=auto\n-- xchain:migration mode=manual\nSELECT 1;\n')).to.equal('manual')
             expect(migrationMode('-- xchain:migration mode=auto mode=auto\nSELECT 1;\n')).to.equal('auto')
             expect(migrationMode('-- xchain:migration mode=auto\n-- see the mode=manual sibling\nSELECT 1;\n')).to.equal('auto')
+            for (const value of ['auto|manual', 'auto-after-review', 'auto,manual', 'auto/manual', 'auto?'])
+                expect(migrationMode('-- xchain:migration mode=' + value + '\nSELECT 1;\n')).to.equal('manual')
+            expect(migrationMode(
+                '-- xchain:migration mode=auto deploy-precondition=required\nSELECT 1;\n')).to.equal('auto')
         })
 
         it('ignores a mode token that appears after the prologue', () => {

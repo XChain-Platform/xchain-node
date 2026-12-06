@@ -96,6 +96,11 @@ const { writeSignerDir, getSignerMountDir, getSignerHostDir, getActiveSignerFile
 const capabilityLayout = require('./validator_service/capability_layout.js')
 capabilityLayout.configureDependencies({ fs, crypto, NETWORK_BY_P2P_PORT, COIN_NETWORKS, SIGNER_CONTAINER_DIR, KEY_FILE, SETTINGS_FILE, CAPS_DIR, CAPS_FILE, LEGACY_CAPS_FILE, isRegularFile, VALIDATOR_DIR, CAPS_BASENAME, getLogger, logger })
 const { resolveNetwork, pubkeyFromSeedHex, defaultCapabilityConfig, isInitialized, ensureCapabilityConfigLayout, assertCapsDirIsolated, fillPublisherConfig } = capabilityLayout
+const { signKeyProof } = require('./validator_stake_service/key_proof')
+
+function signValidatorKeyProof(fields, expectedPubkey) {
+    return signKeyProof(fs.readFileSync(KEY_FILE, 'utf8').trim(), fields, expectedPubkey)
+}
 
 const init = require('./validator_service/init_validator.js')
 init.configureDependencies({ fs, crypto, ensureHubApiKey, readHubApiKey, COIN_NETWORKS, VALIDATOR_DIR, RELEASE_REF, KEY_FILE, SETTINGS_FILE, CAPS_DIR, CAPS_FILE, WALLETS_FILE, SIGNER_DIR, NETWORK_BY_P2P_PORT, P2P_PORT_BY_NETWORK, ORACLE_EPOCH_START_BY_NETWORK, makeCoinWallet, resolveImportedWif, readWallets, writeWalletsFile, publicWalletInfo, writeSignerDir, resolveNetwork, pubkeyFromSeedHex, defaultCapabilityConfig, isInitialized, ensureCapabilityConfigLayout, fillPublisherConfig, getLogger, logger })
@@ -137,6 +142,7 @@ module.exports = {
     ensureCapabilityConfigLayout,
     isInitialized,
     pubkeyFromSeedHex,
+    signValidatorKeyProof,
     // Wallets: addresses out, WIFs only to the caller that must sign.
     readWallets,
     publicWalletInfo,

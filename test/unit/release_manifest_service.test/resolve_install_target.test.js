@@ -77,7 +77,7 @@ serviceSuite('resolveInstallTarget()', () => {
 
     it('loads the manifest for an explicit release ref', async () => {
         stubs.axiosGet.resolves(contentsResponse(manifest({ 'xchain-vm': { tag: 'v0.9.0', commit: PIN_SHA } })))
-        const t = await svc.resolveInstallTarget('v0.9.0')
+        const t = await svc.resolveInstallTarget('v0.9.0', { installedVersion: '0.8.0' })
         expect(t.kind).to.equal('release')
         expect(t.tag).to.equal('v0.9.0')
         expect(t.manifest.components['xchain-vm'].commit).to.equal(PIN_SHA)
@@ -88,7 +88,7 @@ serviceSuite('resolveInstallTarget()', () => {
     it('resolves the latest release when no ref is given', async () => {
         stubs.axiosGet.onFirstCall().resolves({ data: { tag_name: 'v0.9.0' } })
         stubs.axiosGet.onSecondCall().resolves(contentsResponse(manifest({ 'xchain-vm': { tag: 'v0.9.0', commit: PIN_SHA } })))
-        const t = await svc.resolveInstallTarget(null)
+        const t = await svc.resolveInstallTarget(null, { installedVersion: '0.8.0' })
         expect(t.kind).to.equal('release')
         expect(t.tag).to.equal('v0.9.0')
         expect(t.resolvedFrom).to.equal('latest published release')
@@ -176,14 +176,14 @@ serviceSuite('resolveInstallTarget()', () => {
     it('reports a release ref that has no manifest, instead of installing tips', async () => {
         const err = new Error('Not Found'); err.response = { status: 404 }
         stubs.axiosGet.rejects(err)
-        await svc.resolveInstallTarget('v0.1.0').then(
+        await svc.resolveInstallTarget('v0.1.0', { installedVersion: '0.8.0' }).then(
             () => { throw new Error('should have rejected') },
             e => expect(e.message).to.match(/No release manifest found for v0\.1\.0/))
     })
 
     it('rejects a manifest that is not valid JSON', async () => {
         stubs.axiosGet.resolves({ data: { encoding: 'base64', content: Buffer.from('{nope').toString('base64') } })
-        await svc.resolveInstallTarget('v0.9.0').then(
+        await svc.resolveInstallTarget('v0.9.0', { installedVersion: '0.8.0' }).then(
             () => { throw new Error('should have rejected') },
             e => expect(e.message).to.match(/not valid JSON/))
     })
@@ -191,7 +191,7 @@ serviceSuite('resolveInstallTarget()', () => {
     it('prefers the LOCAL manifest when the running checkout is that release', async () => {
         stubs.readFileSync.returns(JSON.stringify(manifest({ 'xchain-vm': { tag: 'v0.9.0', commit: OTHER_SHA } })))
         const local = load(stubs)
-        const t = await local.resolveInstallTarget('v0.9.0')
+        const t = await local.resolveInstallTarget('v0.9.0', { installedVersion: '0.8.0' })
         expect(t.manifest.components['xchain-vm'].commit).to.equal(OTHER_SHA)
         expect(stubs.axiosGet.called).to.equal(false)
         // Skip signature checks for bytes from the running checkout because

@@ -23,6 +23,7 @@ const {
     migrationDeclaresDeployPrecondition,
     migrationMode,
     listDeployPreconditionMigrations,
+    bootCreatableMigrations,
     pendingManualMigrations,
     readAppliedMigrations,
     assertRequiredMigrationsApplied
@@ -31,6 +32,7 @@ const registerMigrationMetadata = require('./migration_precondition_service.test
 const registerMigrationInventory = require('./migration_precondition_service.test/02_migration_inventory.test')
 const registerAppliedLedger = require('./migration_precondition_service.test/03_applied_ledger.test')
 const registerGuardOutcomes = require('./migration_precondition_service.test/04_guard_outcomes.test')
+const registerBootCreatable = require('./migration_precondition_service.test/11_boot_creatable_exemption.test')
 
 const GATED = '2026-07-24-pubkeys-widen-uncompressed.sql'
 
@@ -57,7 +59,8 @@ function makeDeps({ required = [GATED], applied = [GATED], state = 'ledger', rea
         // not the one being deployed, so what that build can do is an input to
         // the message and therefore stubbed here.
         runningBuildSupportsPerFileMigrations: sinon.stub().resolves(supportsPerFile),
-        pendingManualMigrations: sinon.stub().returns(pendingManual === null ? [GATED] : pendingManual)
+        pendingManualMigrations: sinon.stub().returns(pendingManual === null ? [GATED] : pendingManual),
+        bootCreatableMigrations: sinon.stub().returns([])
     }
 }
 
@@ -74,6 +77,7 @@ describe('MigrationPreconditionService', () => {
         MIGRATION_BEARING_MODULES, SKIP_ENV,
         migrationDeclaresDeployPrecondition, migrationMode,
         listDeployPreconditionMigrations, pendingManualMigrations,
+        bootCreatableMigrations,
         readAppliedMigrations, assertRequiredMigrationsApplied,
         GATED, TAGGED, UNTAGGED, INDEXER_DIR, INDEXER_MIGRATIONS,
         INDEXER_PRESENT, REQUIRE_SIBLINGS, makeDeps
@@ -83,4 +87,5 @@ describe('MigrationPreconditionService', () => {
     registerMigrationInventory(deps)
     registerAppliedLedger(deps)
     registerGuardOutcomes(deps)
+    registerBootCreatable(deps)
 })

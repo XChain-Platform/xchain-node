@@ -29,7 +29,8 @@ const {
 } = require('../../../src/services/hub_consensus_env_guard')
 
 const ROUND_CADENCE_KEYS = ['ORACLE_ROUND_INTERVAL', 'ORACLE_SUBMISSION_WINDOW']
-const CHECKPOINT_CADENCE_KEYS = ['CHECKPOINT_INTERVAL_BLOCKS', 'ANCHOR_CHECKPOINT_EVERY_N', 'ANCHOR_ELECTION_TOLERANCE_BLOCKS']
+const CHECKPOINT_KEYS = ['CHECKPOINT_INTERVAL_BLOCKS', 'ANCHOR_CHECKPOINT_EVERY_N', 'ANCHOR_ELECTION_TOLERANCE_BLOCKS', 'CHECKPOINT_CONFIRMATIONS']
+const CONFIRMATION_DEPTH_KEYS = ['XCHAIN_CONFIRMATIONS_BTC', 'XCHAIN_CONFIRMATIONS_LTC', 'XCHAIN_CONFIRMATIONS_DOGE']
 const ARM_KEYS = HUB_PASSTHROUGH_VARS.filter(name => /^XC_[A-Z0-9_]+_(ACTIVATION|TIME)$/.test(name))
 
 function registerPassthroughListContract() {
@@ -236,9 +237,10 @@ function registerUnverifiedPairsContract() {
 function registerCheckpointCadenceContract() {
     describe('checkpoint cadence overrides', function checkpointCadenceContract() {
         it('passes both through and guards them on regtest only', () => {
-            for (const key of CHECKPOINT_CADENCE_KEYS) {
+            for (const key of CHECKPOINT_KEYS) {
                 expect(HUB_PASSTHROUGH_VARS, key).to.include(key)
                 expect(CONSENSUS_ENV_KEYS, key).to.include(key)
+                expect(() => void HUB_PASSTHROUGH_ENV[key]).not.to.throw()
                 expect(isConsensusEnvKeyHonoredOn(key, 'regtest'), key).to.equal(true)
                 for (const network of ['mainnet', 'testnet', '']) {
                     expect(isConsensusEnvKeyHonoredOn(key, network), key + ' on ' + network).to.equal(false)
@@ -247,23 +249,36 @@ function registerCheckpointCadenceContract() {
         })
 
         it('detects a regtest drop and accepts values carried forward', () => {
-            const live = { HUB_NETWORK: 'regtest', CHECKPOINT_INTERVAL_BLOCKS: '2', ANCHOR_CHECKPOINT_EVERY_N: '3', ANCHOR_ELECTION_TOLERANCE_BLOCKS: '2' }
+            const live = { HUB_NETWORK: 'regtest', CHECKPOINT_INTERVAL_BLOCKS: '2', ANCHOR_CHECKPOINT_EVERY_N: '3', ANCHOR_ELECTION_TOLERANCE_BLOCKS: '2', CHECKPOINT_CONFIRMATIONS: '0' }
             const keys = drift => drift.map(d => d.key).sort()
             expect(keys(findHubConsensusEnvDrift({ HUB_NETWORK: 'regtest' }, live)))
-                .to.deep.equal(CHECKPOINT_CADENCE_KEYS.slice().sort())
+                .to.deep.equal(CHECKPOINT_KEYS.slice().sort())
             expect(findHubConsensusEnvDrift({ ...live }, live)).to.deep.equal([])
+            expect(findHubConsensusEnvDrift({ ...live, CHECKPOINT_CONFIRMATIONS: '6' }, live))
+                .to.deep.equal([{ key: 'CHECKPOINT_CONFIRMATIONS' }])
             expect(keys(findHubConsensusEnvDrift({}, live)))
-                .to.deep.equal([...CHECKPOINT_CADENCE_KEYS, 'HUB_NETWORK'].sort())
+                .to.deep.equal([...CHECKPOINT_KEYS, 'HUB_NETWORK'].sort())
         })
 
         it('ignores stale values off regtest and reports regtest defaults', () => {
             for (const network of ['mainnet', 'testnet', '']) {
-                const live = { CHECKPOINT_INTERVAL_BLOCKS: '2', ANCHOR_CHECKPOINT_EVERY_N: '3', ANCHOR_ELECTION_TOLERANCE_BLOCKS: '2' }
+                const live = { CHECKPOINT_INTERVAL_BLOCKS: '2', ANCHOR_CHECKPOINT_EVERY_N: '3', ANCHOR_ELECTION_TOLERANCE_BLOCKS: '2', CHECKPOINT_CONFIRMATIONS: '12' }
                 if (network) live.HUB_NETWORK = network
                 expect(findHubConsensusEnvDrift(network ? { HUB_NETWORK: network } : {}, live)).to.deep.equal([])
             }
             expect(describeConsensusEnvSupply({ HUB_NETWORK: 'regtest' }).defaulted)
-                .to.include.members(CHECKPOINT_CADENCE_KEYS)
+                .to.include.members(CHECKPOINT_KEYS)
+        })
+
+        it('refuses a dropped checkpoint confirmation depth through the assert path', async () => {
+            let thrown = null
+            try {
+                await assertNoHubConsensusEnvDrift({ HUB_NETWORK: 'regtest' }, {
+                    execFileAsync: inspectStub({ HUB_NETWORK: 'regtest', CHECKPOINT_CONFIRMATIONS: '0' }), env: {}
+                })
+            } catch (err) { thrown = err }
+            expect(isHubConsensusEnvDriftError(thrown)).to.equal(true)
+            expect(thrown.drift).to.deep.equal([{ key: 'CHECKPOINT_CONFIRMATIONS' }])
         })
     })
 }
@@ -333,6 +348,40 @@ function registerSnapshotSeamContract() {
     })
 }
 
+function registerConfirmationDepthContract() {
+    describe('per-coin confirmation depths', function confirmationDepthContract() {
+        it('passes every key through and guards it on regtest only', () => {
+            for (const key of CONFIRMATION_DEPTH_KEYS) {
+                expect(HUB_PASSTHROUGH_VARS).to.include(key)
+                expect(CONSENSUS_ENV_KEYS).to.include(key)
+                expect(() => void HUB_PASSTHROUGH_ENV[key]).not.to.throw()
+                expect(isConsensusEnvKeyHonoredOn(key, 'regtest')).to.equal(true)
+                for (const network of ['mainnet', 'testnet', '']) {
+                    expect(isConsensusEnvKeyHonoredOn(key, network), key + ' on ' + network).to.equal(false)
+                }
+            }
+        })
+
+        it('flags dropped regtest depths, accepts carried values, and ignores other networks', () => {
+            const live = Object.fromEntries(CONFIRMATION_DEPTH_KEYS.map(key => [key, '1']))
+            live.HUB_NETWORK = 'regtest'
+            const keys = drift => drift.map(row => row.key).sort()
+            expect(keys(findHubConsensusEnvDrift({ HUB_NETWORK: 'regtest' }, live)))
+                .to.deep.equal(CONFIRMATION_DEPTH_KEYS.slice().sort())
+            expect(findHubConsensusEnvDrift({ ...live }, live)).to.deep.equal([])
+            for (const network of ['mainnet', 'testnet', '']) {
+                const deployed = network ? { HUB_NETWORK: network } : {}
+                expect(findHubConsensusEnvDrift(deployed, { ...deployed, ...live, HUB_NETWORK: network || undefined })).to.deep.equal([])
+            }
+        })
+
+        it('reports unsupplied depths as regtest defaults only', () => {
+            expect(describeConsensusEnvSupply({ HUB_NETWORK: 'regtest' }).defaulted).to.include.members(CONFIRMATION_DEPTH_KEYS)
+            expect(describeConsensusEnvSupply({ HUB_NETWORK: 'mainnet' }).defaulted).to.not.include.members(CONFIRMATION_DEPTH_KEYS)
+        })
+    })
+}
+
 function hubEnvPassthroughContract() {
     registerPassthroughListContract()
     registerNetworkGatedContract()
@@ -341,6 +390,7 @@ function hubEnvPassthroughContract() {
     registerAttestTimingContract()
     registerUnverifiedPairsContract()
     registerSnapshotSeamContract()
+    registerConfirmationDepthContract()
 }
 
 describe('hub env passthrough contract', hubEnvPassthroughContract)

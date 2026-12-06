@@ -39,9 +39,9 @@ function harness(listing, prefix) {
                 const n = nameOf(args[args.length - 1]).replace(/[^A-Za-z0-9]/g, '_')
                 return { stdout: JSON.stringify(['HUB_DB_NAME=H_' + n, 'INDEXER_DB_NAME=I_' + n]) }
             }
-            const database = args[args.length - 2], table = args[args.length - 1]
-            execs.push({ container: nameOf(args[3]), database, script: args[6] })
-            return { stdout: `| ${table} |\n` }
+            const database = args[8], table = args[9], query = args[10]
+            execs.push({ container: nameOf(args[3]), database, script: args[6], query })
+            return { stdout: query && query.includes('information_schema.TABLES') ? '1\n' : `| ${table} |\n` }
         }
     }
     return { deps, stops, starts, execs }
@@ -75,6 +75,6 @@ describe('reset hub-checkpoints scope: only the caller stack is touched', functi
         try { await resetHubCheckpoints(true, h.deps, {}) } catch (err) { error = err }
         expect(error && error.message).to.match(/no rail hub container named xchain-node-xchain-hub/)
         expect(h.stops).to.deep.equal([])
-        expect(h.execs.filter(e => !/mariadb-show/.test(e.script))).to.deep.equal([])
+        expect(h.execs).to.deep.equal([])
     })
 })

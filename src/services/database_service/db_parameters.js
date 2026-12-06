@@ -91,6 +91,35 @@ async function provisionDatabaseAccounts(installedCoinsAndNetworks, dbContainerI
     return accountsProvisioned
 }
 
+async function assertDatabaseParametersPreflight(selection) {
+    const installedCoinsAndNetworks = await statusService.getInstalledCoinsAndNetworks()
+    const venues = {}
+    for (const nextCoin of new Set([...Object.keys(installedCoinsAndNetworks), ...Object.keys(selection)])) {
+        venues[nextCoin] = new Set([
+            ...(installedCoinsAndNetworks[nextCoin] || []),
+            ...Object.keys(selection[nextCoin] || {})
+        ])
+    }
+    for (const nextCoin in venues) {
+        for (const nextNetwork of venues[nextCoin]) {
+            const cfg = await getDefaultConfig(XChainService.XCHAIN_INDEXER, nextCoin, nextNetwork)
+            const excludeModules = selection[nextCoin]?.[nextNetwork] || []
+            await assertNoDbCredentialDrift(nextCoin, nextNetwork, {
+                decoder: cfg["DECODER_DB_PASS"],
+                indexer: cfg["INDEXER_DB_PASS"]
+            }, { excludeModules })
+        }
+    }
+}
+
+async function assertHubDatabaseParametersPreflight() {
+    const cfg = await getDefaultConfig(HUB_MODULE_NAME, null, null)
+    await assertNoHubDbCredentialDrift(
+        { user: cfg["HUB_DB_USER"], pass: cfg["HUB_DB_PASS"] },
+        { excludeContainers: [getDockerContainerImageName(HUB_MODULE_NAME, "", "")] }
+    )
+}
+
 async function setDatabaseParameters() {
     // Install, targeted service updates, and recreate run this straight
     // after a decoder/indexer buildAndUp, and it is the ONLY step that writes the
@@ -156,4 +185,10 @@ async function setHubDatabaseParameters() {
 }
 
 
-module.exports = { setDatabaseParameters, setHubDatabaseParameters, configureDependencies }
+module.exports = {
+    assertDatabaseParametersPreflight,
+    assertHubDatabaseParametersPreflight,
+    setDatabaseParameters,
+    setHubDatabaseParameters,
+    configureDependencies
+}

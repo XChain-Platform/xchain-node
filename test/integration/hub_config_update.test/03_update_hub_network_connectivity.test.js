@@ -40,7 +40,7 @@ hubConfigSuite('updateHub network connectivity', function (fixture) {
         })
 
         const networkConnections = []
-        httpCapture.when('127.0.0.1:10000').returns({ data: { result: true } })
+        httpCapture.when('127.0.0.1:10000').returns({ data: { result: { status: 'success' } } })
 
         const HubService = proxyquire('../../../src/services/hub_service', {
             './hub_connector.js': proxyquire('../../../src/services/hub_connector', {

@@ -11,6 +11,7 @@ const {
     schemaExistsSql,
     tableCountSql,
     tableExistsSql,
+    tableExistsForNamesSql,
     tablesExistSql,
     schemaSizeSql
 } = require('../../../src/db/information_schema')
@@ -31,6 +32,12 @@ describe('information_schema SQL builders', () => {
     it('builds the table existence query', () => {
         expect(tableExistsSql("'db1'", "'blocks'")).to.equal(
             "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'db1' AND TABLE_NAME = 'blocks'"
+        )
+    })
+
+    it('builds the exact table existence query from names', () => {
+        expect(tableExistsForNamesSql("db'1", "block's")).to.equal(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'db\\'1' AND TABLE_NAME = 'block\\'s'"
         )
     })
 

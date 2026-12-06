@@ -73,6 +73,26 @@ describe('BootstrapService', function () {
     beforeEach(allowUnsignedBootstrap)
     afterEach(restoreRequireSignedBootstrapSetting)
     describe('restoreBootstrap(): archive identity', function () {
+        it('uses the private staged path for every authenticated archive read', async function () {
+            const stubs = makeStubs()
+            stubVerifiedInner(stubs, { archivePath: DECODER_ARCHIVE, innerName: 'dump.sql.gz', checksumName: 'dump.sha256' })
+            stubs.archiveMeta.readBootstrapArchiveMeta.resolves(declared(XChainService.XCHAIN_DECODER))
+            stubs.databaseService.getDatabaseContainerId.resolves(FAKE_DB_CONTAINER)
+            stubs.db.getModuleContainer.resolves('svc-cid')
+            mysqlSpawn(stubs)
+            const bs = loadBootstrapService(stubs)
+
+            expect(await bs.restoreBootstrap(COIN, NETWORK, XChainService.XCHAIN_DECODER, 'latest.tgz')).to.equal(true)
+            const stagedPath = stubs.archiveMeta.readBootstrapArchiveMeta.firstCall.args[0]
+            expect(stagedPath).to.include('.verified-')
+            expect(stagedPath).to.not.equal(DECODER_ARCHIVE)
+            expect(stubs.nodeTipGuard.assessNodeTipForRestore.firstCall.args[0].archivePath).to.equal(stagedPath)
+            const tarCalls = stubs.execFile.getCalls().filter(call => call.args[0] === 'tar')
+            expect(tarCalls).to.not.be.empty
+            expect(tarCalls.every(call => call.args[1].includes(stagedPath))).to.equal(true)
+            expect(tarCalls.some(call => call.args[1].includes(DECODER_ARCHIVE))).to.equal(false)
+        })
+
         it('refuses a tracker archive declaring another coin/network before anything is stopped, wiped or extracted', async function () {
             const stubs = makeStubs()
             stubVerifiedInner(stubs, { archivePath: TRACKER_ARCHIVE })
@@ -116,7 +136,7 @@ describe('BootstrapService', function () {
             stubs.archiveMeta.readBootstrapArchiveMeta.resolves(declared(XChainService.XCHAIN_DECODER))
             stubs.databaseService.getDatabaseContainerId.resolves(FAKE_DB_CONTAINER)
             stubs.db.getModuleContainer.resolves('svc-cid')
-            stubs.fs.promises.stat.resolves({ size: 512 })
+            stubs.fs.promises.stat.resolves({ size: 512, isFile: () => true })
             mysqlSpawn(stubs)
             const bs = loadBootstrapService(stubs)
 

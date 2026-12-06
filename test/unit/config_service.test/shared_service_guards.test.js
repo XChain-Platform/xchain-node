@@ -46,8 +46,13 @@ function hubKeylessDeclaration() {
     }
 
     it('declares keyless operation when no HUB_API_KEY is in the host env', async function () {
-        const cfg = await hubConfigWith({})
+        const cfg = await hubConfigWith({ HUB_NETWORK: 'testnet' })
         expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal('true')
+    })
+
+    it('does not declare keyless operation when the deployment network is unknown', async function () {
+        const cfg = await hubConfigWith({})
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal(undefined)
     })
 
     it('does not declare keyless when a key is present (the hub is keyed)', async function () {

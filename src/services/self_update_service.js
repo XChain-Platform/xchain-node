@@ -25,9 +25,12 @@
  *      is not a git checkout, or when it already runs the target version;
  *   2. refuse a dirty tracked tree (an operator's local edits are theirs to
  *      keep; a forced checkout would eat them);
- *   3. fetch tags, verify the target tag against the pinned release key;
- *   4. `git checkout --detach <tag>`, `npm install`; on a failed install put
- *      the previous commit back;
+ *   3. fetch tags, verify the target tag against the pinned release key, and
+ *      refuse unless its tag object and its commit's package.json both name
+ *      the requested release; an automatic target older than this CLI is
+ *      refused before git is touched;
+ *   4. `git checkout --detach <commit>` of that verified commit, `npm install`;
+ *      on a failed install put the previous commit back;
  *   5. re-execute the same command once, with the release named explicitly,
  *      under an env marker so the child never loops back here.
  *
@@ -49,6 +52,7 @@ const execFileAsync = promisify(execFile)
 const { dataDir, SELF_UPDATE_ENV, childProcessEnv, hostEnv } = require('../config')
 const { getLogger } = require('../observability/logger')
 const { adoptCommandLock } = require('../utils/command_lock')
+const { ReleaseIntegrityError } = require('./release_signature_service/release_assets')
 
 const CARRIER_ROOT      = path.join(__dirname, '../..')
 const TARGET_ENV        = 'XCHAIN_NODE_UPDATE_TARGET'
@@ -115,6 +119,14 @@ function compareVersions(a, b) {
     return 0
 }
 
+function assertNoAutomaticRollback(installedVersion, targetVersion) {
+    if (compareVersions(installedVersion, targetVersion) <= 0) return
+    throw new Error(
+        `Refusing automatic rollback from v${versionOfTag(installedVersion)} to ${targetVersion}.`
+        + ` Name ${targetVersion} explicitly to request that release. Nothing was changed.`
+    )
+}
+
 async function git(args, deps, { raw = false } = {}) {
     const run = deps.execFile || execFileAsync
     const { stdout } = await run('git', ['-C', deps.root || CARRIER_ROOT, ...args], { encoding: 'utf8' })
@@ -143,6 +155,41 @@ async function describeCarrier(deps = {}) {
     return { isRepo: true, commit, dirty }
 }
 
+async function assertCarrierTagName(tag, deps) {
+    const ref = `refs/tags/${tag}`
+    if (await git(['cat-file', '-t', ref], deps) !== 'tag') return
+    const body = await git(['cat-file', 'tag', ref], deps, { raw: true })
+    const header = body.split(/\r?\n\r?\n/, 1)[0]
+    const names = header.split(/\r?\n/).filter(line => line.startsWith('tag '))
+    const embedded = names.length === 1 ? names[0].slice(4) : null
+    if (embedded !== tag) {
+        throw new ReleaseIntegrityError(
+            `Tag ${tag} resolves to a signed tag object for ${embedded || 'an unknown tag'}; refusing a substituted release tag.`
+        )
+    }
+}
+
+async function resolveCarrierCommit(tag, deps) {
+    const ref = `refs/tags/${tag}`
+    const commit = await git(['rev-parse', '--verify', `${ref}^{commit}`], deps)
+    if (!/^[0-9a-f]{40}$/.test(commit)) {
+        throw new ReleaseIntegrityError(`Tag ${tag} did not resolve to a commit; refusing the release.`)
+    }
+    let pkg
+    try {
+        pkg = JSON.parse(await git(['show', `${commit}:package.json`], deps, { raw: true }))
+    } catch (err) {
+        throw new ReleaseIntegrityError(`Tag ${tag} has no readable package.json: ${err.message}`)
+    }
+    const version = pkg && typeof pkg.version === 'string' ? pkg.version.trim() : ''
+    if (version !== versionOfTag(tag)) {
+        throw new ReleaseIntegrityError(
+            `Refusing ${tag}: its commit carries package.json version ${version || 'unknown'}. Nothing was changed.`
+        )
+    }
+    return commit
+}
+
 async function prepareCarrierRelease(tag, version, deps, logger) {
     logger.log(`Updating the xchain-node CLI ${version} -> ${tag} ...`)
     // --force: a tag the release key re-signed at the same version is the
@@ -160,7 +207,9 @@ async function prepareCarrierRelease(tag, version, deps, logger) {
         logger.warn(`WARNING: moving the CLI to ${tag} WITHOUT verifying its tag (${err.message}). XCHAIN_NODE_REQUIRE_SIGNED_RELEASE=0 is set.`)
     }
 
-    await git(['checkout', '--detach', '--quiet', tag], deps)
+    await assertCarrierTagName(tag, deps)
+    const commit = await resolveCarrierCommit(tag, deps)
+    await git(['checkout', '--detach', '--quiet', commit], deps)
 }
 
 async function installCarrierDependencies(deps) {
@@ -204,13 +253,14 @@ async function reexecUpdatedCommand(tag, childArgs, deps, logger) {
  * @param {string[]} args.childArgs  argv (after node and the script) for the re-exec
  * @param {object} [args.deps]       test seams
  */
-async function selfUpdateAndReexec({ tag, childArgs, deps = {} }) {
+async function selfUpdateAndReexec({ tag, childArgs, explicitRelease = false, deps = {} }) {
     const env     = deps.env || SELF_UPDATE_ENV
     const logger  = deps.logger || defaultLogger()
     const version = deps.currentVersion ? deps.currentVersion() : currentVersion()
     const allowMajorDowngrade = allowMajorDowngradeForRun({ env: deps.env || hostEnv(), logger })
 
     assertMajorDowngradeAllowed(version, tag, allowMajorDowngrade)
+    if (!explicitRelease) assertNoAutomaticRollback(version, tag)
 
     if (env[TARGET_ENV]) return { moved: false, reason: 'already-reexecuted' }
     if (selfUpdateDisabled(env)) {
@@ -338,6 +388,7 @@ module.exports = {
     versionMajor,
     versionOfTag,
     compareVersions,
+    assertNoAutomaticRollback,
     allowMajorDowngradeForRun,
     assertMajorDowngradeAllowed,
     selfUpdateDisabled,

@@ -18,6 +18,7 @@
 const { https } = require('follow-redirects')
 const dns       = require('dns')
 const fs        = require('fs')
+const path      = require('path')
 const semver    = require('semver')
 
 const {
@@ -183,8 +184,25 @@ async function fetchBitcoinTarball(downloadUrl, filePath, downloaded) {
     }
 }
 
-async function unpackBitcoinTarball(destination, filePath, version, arch) {
+async function stageBitcoinTarball(destination, filePath) {
+    const stagingDir = fs.mkdtempSync(path.join(destination, '.bitcoin-verified-'))
     try {
+        fs.chmodSync(stagingDir, 0o700)
+        const stagedPath = path.join(stagingDir, 'bitcoin.tar.gz')
+        await fs.promises.copyFile(filePath, stagedPath, fs.constants.COPYFILE_EXCL)
+        fs.chmodSync(stagedPath, 0o600)
+        return { stagedPath, stagingDir }
+    } catch (err) {
+        fs.rmSync(stagingDir, { recursive: true, force: true })
+        throw err
+    }
+}
+
+async function unpackBitcoinTarball(destination, filePath, version, arch) {
+    let stagedPath
+    let stagingDir
+    try {
+        ;({ stagedPath, stagingDir } = await stageBitcoinTarball(destination, filePath))
         // Supply-chain guard: bitcoind is a prebuilt binary fetched
         // straight from bitcoincore.org over the wire. Verify the
         // downloaded tarball against the project's published
@@ -192,10 +210,10 @@ async function unpackBitcoinTarball(destination, filePath, version, arch) {
         // SHA256SUMS) BEFORE decompressing, so a tampered or
         // truncated download can never reach the build/run path.
         // Fails closed: unknown version/arch or any mismatch throws.
-        await gitHubDownloader.verifyFileHash(filePath, 'bitcoin/bitcoin', 'v' + version, arch)
+        await gitHubDownloader.verifyFileHash(stagedPath, 'bitcoin/bitcoin', 'v' + version, arch)
 
         logger.info("Decompressing bitcoin node files...")
-        await decompressTarGz(filePath)
+        await decompressTarGz(stagedPath)
 
         if (fs.existsSync(destination + "/bitcoin")) {
             if (semver.gte(nodeVersion, "14.14.0")) {
@@ -205,13 +223,15 @@ async function unpackBitcoinTarball(destination, filePath, version, arch) {
             }
         }
 
-        fs.renameSync(destination + "/bitcoin-" + version, destination + "/bitcoin")
+        fs.renameSync(path.join(stagingDir, 'bitcoin-' + version), destination + "/bitcoin")
         fs.writeFileSync(destination + "/bitcoin/" + NODE_VERSION_FILE_NAME, version)
     } catch (err) {
         // Remove the unverified/failed tarball so a later retry
         // re-downloads cleanly instead of trusting a cached bad file.
         try { fs.rmSync(filePath, { force: true }) } catch { /* best-effort */ }
         throw err
+    } finally {
+        if (stagingDir) fs.rmSync(stagingDir, { recursive: true, force: true })
     }
 }
 

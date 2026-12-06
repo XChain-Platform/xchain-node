@@ -27,7 +27,7 @@ const {
 function makeServiceWithValidator(validatorSettings) {
     const fsStub = {
         createReadStream: sinon.stub().callsFake(() => streamFromString('')),
-        existsSync: sinon.stub().returns(true),
+        existsSync: sinon.stub().callsFake(p => !String(p).endsWith('.reclaim')),
         readFileSync: sinon.stub().returns(''),
         appendFileSync: sinon.stub(),
         writeFileSync: sinon.stub(),

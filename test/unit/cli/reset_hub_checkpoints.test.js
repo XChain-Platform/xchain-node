@@ -40,7 +40,7 @@ function railEnvironments() {
     }
 }
 
-function makeHarness({ failHub = null } = {}) {
+function makeHarness({ failHub = null, probe = null } = {}) {
     const containers = railContainers()
     const events = []
     const databaseCalls = []
@@ -50,9 +50,13 @@ function makeHarness({ failHub = null } = {}) {
         if (args[0] === 'ps') return { stdout: containers.map(value => JSON.stringify(value)).join('\n') }
         if (args[0] === 'inspect') return { stdout: JSON.stringify(environments[args[5]]) }
         if (args[0] === 'exec') {
-            const [script, database, table] = [args[6], args[8], args[9]]
-            databaseCalls.push({ script, database, table })
-            if (script.includes('mariadb-show')) return { stdout: `| ${table} |\n` }
+            const [script, database, table, query] = [args[6], args[8], args[9], args[10]]
+            databaseCalls.push({ script, database, table, query })
+            if (query && query.includes('information_schema.TABLES')) {
+                const answer = probe ? probe({ script, database, table, query }) : undefined
+                if (answer !== undefined) return answer
+                return { stdout: '1\n' }
+            }
             if (database === 'RailA_Hub' || database === 'RailB_Hub') events.push('recreate:' + args[3])
             else events.push('purge:' + args[3])
             return { stdout: '' }
@@ -165,7 +169,7 @@ function ownStack({ withDatabase = true } = {}) {
 }
 
 // refuse: the database container whose login is refused, and how ('reject' or 'stderr').
-function makeForeignHarness({ containers, refuse = null, refusal = 'reject' }) {
+function makeForeignHarness({ containers, refuse = null, refusal = 'reject', probe = null }) {
     const environments = {
         [OWN + '-xchain-hub-id']: ['HUB_DB_NAME=Own_Hub'],
         [OWN + '-bitcoin-regtest-xchain-indexer-id']: ['INDEXER_DB_NAME=Own_Bitcoin_Regtest_Indexer'],
@@ -179,12 +183,16 @@ function makeForeignHarness({ containers, refuse = null, refusal = 'reject' }) {
         if (args[0] === 'ps') return { stdout: containers.map(value => JSON.stringify(value)).join('\n') }
         if (args[0] === 'inspect') return { stdout: JSON.stringify(environments[args[5]]) }
         if (args[0] === 'exec') {
-            const [container, script, database, table] = [args[3], args[6], args[8], args[9]]
+            const [container, script, database, table, query] = [args[3], args[6], args[8], args[9], args[10]]
             if (container === refuse) {
                 if (refusal === 'reject') throw Object.assign(new Error('Command failed'), { stderr: DENIED })
                 return { stdout: '', stderr: DENIED }
             }
-            if (script.includes('mariadb-show')) return { stdout: `| ${table} |\n` }
+            if (query && query.includes('information_schema.TABLES')) {
+                const answer = probe ? probe({ script, database, table, query }) : undefined
+                if (answer !== undefined) return answer
+                return { stdout: '1\n' }
+            }
             rebuilds.push(`${database}.${table}`)
             return { stdout: '' }
         }
@@ -276,5 +284,73 @@ describe('CLI reset hub-checkpoints: foreign stacks on the same host', function 
         expect(failure && failure.message).to.equal('reset hub-checkpoints: the database refused the root login')
         expect(harness.stops).to.deep.equal([])
         expect(harness.rebuilds).to.deep.equal([])
+    })
+})
+
+describe('CLI reset hub-checkpoints: exact table probe @regression', function () {
+    it('@regression refuses before any stop when a hub table is absent', async function () {
+        const probe = ({ script, database, table }) => database === 'Own_Hub' && table === 'snapshot_checkpoints'
+            ? { stdout: script.includes('mariadb-show')
+                ? 'Database: Own_Hub  Wildcard: snapshot_checkpoints\n| Tables |\n'
+                : '0\n' }
+            : undefined
+        const harness = makeForeignHarness({ containers: ownStack(), probe })
+
+        let failure = null
+        try { await resetHubCheckpoints(true, harness.dependencies) } catch (err) { failure = err }
+        expect(failure && failure.message).to.equal(
+            'reset hub-checkpoints: Own_Hub.snapshot_checkpoints does not exist')
+        expect(harness.stops).to.deep.equal([])
+        expect(harness.rebuilds).to.deep.equal([])
+    })
+
+    it('@regression refuses when a mirror probe cannot connect', async function () {
+        const probe = ({ database, table }) => {
+            if (database !== 'Own_Bitcoin_Regtest_Indexer' || table !== 'state_checkpoints') return undefined
+            throw Object.assign(new Error('Command failed'), {
+                stderr: "ERROR 2002: Can't connect to local server through socket"
+            })
+        }
+        const harness = makeForeignHarness({ containers: ownStack(), probe })
+
+        let failure = null
+        try { await resetHubCheckpoints(true, harness.dependencies) } catch (err) { failure = err }
+        expect(failure && failure.message).to.include('could not check Own_Bitcoin_Regtest_Indexer.state_checkpoints')
+        expect(failure && failure.message).to.include("Can't connect")
+        expect(harness.stops).to.deep.equal([])
+        expect(harness.rebuilds).to.deep.equal([])
+    })
+
+    it('@regression skips only a mirror database explicitly reported absent', async function () {
+        const probe = ({ script, database }) => database === 'Own_Bitcoin_Regtest_Indexer_HubMirror'
+            ? (script.includes('mariadb-show') ? { stdout: '' } : { stdout: '0\n' })
+            : undefined
+        const harness = makeForeignHarness({ containers: ownStack(), probe })
+
+        expect(await resetHubCheckpoints(true, harness.dependencies)).to.equal(true)
+        expect(harness.rebuilds).to.include('Own_Bitcoin_Regtest_Indexer.state_checkpoints')
+        expect(harness.rebuilds.join(' ')).to.not.include('_HubMirror')
+    })
+})
+
+describe('CLI reset hub-checkpoints: invalid probe answers @regression', function () {
+    it('@regression treats stderr-only access denial as a refused login', async function () {
+        const probe = ({ database }) => database === 'Own_Hub' ? { stdout: '', stderr: DENIED } : undefined
+        const harness = makeForeignHarness({ containers: ownStack(), probe })
+
+        let failure = null
+        try { await resetHubCheckpoints(true, harness.dependencies) } catch (err) { failure = err }
+        expect(failure && failure.message).to.equal('reset hub-checkpoints: the database refused the root login')
+        expect(harness.stops).to.deep.equal([])
+    })
+
+    it('@regression refuses an empty catalog answer', async function () {
+        const probe = ({ database }) => database === 'Own_Hub' ? { stdout: '' } : undefined
+        const harness = makeForeignHarness({ containers: ownStack(), probe })
+
+        let failure = null
+        try { await resetHubCheckpoints(true, harness.dependencies) } catch (err) { failure = err }
+        expect(failure && failure.message).to.include('unexpected answer checking Own_Hub.state_checkpoints')
+        expect(harness.stops).to.deep.equal([])
     })
 })

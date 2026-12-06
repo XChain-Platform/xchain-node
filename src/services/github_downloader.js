@@ -62,9 +62,13 @@ function installMethods(target, methods) {
 
 // Picks the release asset built for linux on the host architecture, or
 // throws when the release has none.
-function selectHostLinuxAsset(release) {
+function selectHostLinuxAsset(release, label) {
+  if (!release || typeof release !== 'object' || !Array.isArray(release.assets)) {
+    throw new Error(`GitHub release lookup for ${label} returned a response that is not a release with an assets list`);
+  }
   const arch = getHostArch();
   const asset = release.assets.find(a => {
+    if (!a || typeof a.name !== 'string') return false;
     const name = a.name.toLowerCase();
     return name.includes(arch) && name.includes('linux');
   });
@@ -168,18 +172,22 @@ class GitHubDownloader {
    * Gets all releases from a repository using github api
    */
   async getReleases(owner, repoName) {
+    let response;
     try {
-      const response = await axios.get(
+      response = await axios.get(
         `https://api.github.com/repos/${owner}/${repoName}/releases`,
         { headers: githubApiHeaders(), timeout: GITHUB_API_TIMEOUT_MS }
       );
-      return response.data;
     } catch (error) {
       if (error.response?.status === 404) {
         throw new Error(`Can't find ${owner}/${repoName} repository using github api`);
       }
       throw githubRateLimitError(error) || new Error(`GitHub API Error: ${error.message}`);
     }
+    if (!Array.isArray(response.data)) {
+      throw new Error(`GitHub API Error: ${owner}/${repoName} releases lookup returned a response that is not a release list`);
+    }
+    return response.data;
   }
 
   // Returns the most recent release. With verifyHash=true (default), skips releases that have
@@ -283,7 +291,7 @@ class GitHubDownloader {
    * "aarch64") and "linux" (one of the prebuilt linux-gnu tarballs).
    */
   async downloadReleaseAsset(release, outputPath, repoKey, version, verifyHash) {
-    const asset = selectHostLinuxAsset(release);
+    const asset = selectHostLinuxAsset(release, `${repoKey}@${version}`);
 
     try {
       if (!fs.existsSync(outputPath)) {

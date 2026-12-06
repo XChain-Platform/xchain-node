@@ -153,7 +153,9 @@ function registerValidatorStake(validator, deps) {
         .option('--broadcast',         'actually send the transactions (default: print the plan only)')
         .option('--no-wait',           'return once the STAKE is broadcast instead of waiting for it to index')
         .option('--serialize',         'send one action per block (default: chained back to back into one block)')
-        .option('--fee-per-kb <coin>', 'fee rate in coin per kB (default: the encoder\'s estimate)')
+        .option('--fee-per-kb <sats>', 'fee rate in satoshis per kB, e.g. 2000 = 2 sat/vB (default: encoder estimate)')
+        .option('--max-fee-per-kb <sats>', 'highest accepted fee rate in satoshis per kB (default 20000)')
+        .option('--max-fee-sats <sats>', 'highest accepted total fee per transaction in satoshis (default 480000)')
         .option('--timeout <minutes>', 'how long to wait for the stake to index (default 120)')
         .action(async (opts) => {
             try {
@@ -174,7 +176,9 @@ function registerValidatorUnstake(validator, deps) {
         .description('Withdraw this validator\'s stake and leave the active set; dry run without --broadcast')
         .option('--broadcast',         'actually send the transaction (default: print the plan only)')
         .option('--no-wait',           'return once broadcast instead of waiting for it to index')
-        .option('--fee-per-kb <coin>', 'fee rate in coin per kB (default: the encoder\'s estimate)')
+        .option('--fee-per-kb <sats>', 'fee rate in satoshis per kB, e.g. 2000 = 2 sat/vB (default: encoder estimate)')
+        .option('--max-fee-per-kb <sats>', 'highest accepted fee rate in satoshis per kB (default 20000)')
+        .option('--max-fee-sats <sats>', 'highest accepted total fee per transaction in satoshis (default 480000)')
         .option('--timeout <minutes>', 'how long to wait for it to index (default 120)')
         .action(async (opts) => {
             try {

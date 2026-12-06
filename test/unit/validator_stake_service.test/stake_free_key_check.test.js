@@ -20,7 +20,7 @@ const { PUBKEY, ADDRESS, makeSdk, run } = require('../../helpers/stake_harness')
 // has passed, and a delegation holding the key refuses the STAKE outright.
 describe('ValidatorStakeService free-key check', function () {
 
-    const row = (over) => Object.assign({ status: 'valid', signing_pubkey: PUBKEY, amount: '25000',
+    const row = (over) => Object.assign({ status: 'valid', signing_pubkey: PUBKEY, source: ADDRESS, amount: '25000',
         action_index: '33', activation_block: '150061', deactivation_block: null }, over)
 
     it('stakes again on testnet past the reuse gate once every row is withdrawn and cooled down', async function () {
@@ -49,12 +49,17 @@ describe('ValidatorStakeService free-key check', function () {
         expect(logged.join('\n')).to.include('releases a withdrawn key only from block 156000')
     })
 
-    it('refuses a withdrawn key on mainnet, where the gate is not armed', async function () {
+    // Mainnet arms stake_key_reuse_activation from genesis, so a withdrawn
+    // key that has cooled down is free again there, as on testnet past its gate.
+    it('stakes again on mainnet once the withdrawn key has cooled down, the gate being armed from genesis', async function () {
         const stakeRows = [row({ deactivation_block: '100' })]
         const { result, logged } = await run({}, { xchain: 25000, coin: '0.01', stakeRows, tip: 900000 },
             { network: 'mainnet', P2P_PORT: 10001 })
-        expect(result.existing).to.equal(stakeRows[0])
-        expect(logged.join('\n')).to.include('does not yet release a signing key')
+        expect(result.dryRun).to.be.true
+        expect(result.existing).to.equal(undefined)
+        const out = logged.join('\n')
+        expect(out).to.not.include('does not yet release a signing key')
+        expect(out).to.not.include('already carries')
     })
 
     it('prints the exact sum of the undeactivated rows, not one row and not a float', async function () {
@@ -74,13 +79,13 @@ describe('ValidatorStakeService free-key check, delegations', function () {
         action_index: '33', activation_block: '150061', deactivation_block: null }, over)
 
     it('refuses a key an active delegation holds, before any MINT is sent', async function () {
-        const delegations = [{ status: 'valid', signing_pubkey: PUBKEY, source: 'mDelegator', action_index: '50', deactivation_block: null }]
+        const delegations = [{ status: 'valid', signing_pubkey: PUBKEY, source: ADDRESS, action_index: '50', deactivation_block: null }]
         const { result, calls, logged } = await run({ broadcast: true }, { xchain: 0, coin: '0.001', delegations })
         expect(result.staked).to.be.false
         expect(result.delegated).to.deep.equal(delegations)
         expect(calls.mint).to.have.length(0)
         expect(calls.stake).to.have.length(0)
-        expect(logged.join('\n')).to.include('held by a delegation (action 50 from mDelegator)')
+        expect(logged.join('\n')).to.include('held by a delegation (action 50 from ' + ADDRESS + ')')
     })
 
     it('asks the explorer for the delegations by pubkey', async function () {

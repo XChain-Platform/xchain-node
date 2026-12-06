@@ -58,7 +58,7 @@ function recordInspectFailure(candidate, err, result) {
 // opted-in container could be inspected.
 function logPassSummary(result) {
     if (result.inspectErrors.length > 0) {
-        logger.error(`autoheal: could not inspect ${result.inspectErrors.length} opted-in container(s); Docker may be unreachable`)
+        logger.error(`autoheal: could not inspect or read status for ${result.inspectErrors.length} opted-in container(s)`)
         return
     }
     if (result.candidates.length === 0) logger.info('autoheal: nothing to do')

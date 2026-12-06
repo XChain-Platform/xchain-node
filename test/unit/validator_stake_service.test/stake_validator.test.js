@@ -13,7 +13,7 @@
 const { expect } = require('chai')
 
 const { stakeValidator } = require('../../../src/services/validator_stake_service')
-const { PUBKEY, ADDRESS, makeSdk, run } = require('../../helpers/stake_harness')
+const { PUBKEY, ADDRESS, KEY_PROOF, makeSdk, run } = require('../../helpers/stake_harness')
 
 describe('ValidatorStakeService', function () {
 
@@ -55,7 +55,9 @@ describe('ValidatorStakeService', function () {
                 { VERSION: 0, TICK: 'XCHAIN', AMOUNT: '10000' }
             ])
             expect(calls.stake).to.have.length(1)
-            expect(calls.stake[0].params).to.deep.equal({ VERSION: 1, AMOUNT: '25000', SIGNING_PUBKEY: PUBKEY })
+            expect(calls.stake[0].params).to.deep.equal({
+                VERSION: 1, AMOUNT: '25000', SIGNING_PUBKEY: PUBKEY, KEY_PROOF
+            })
             expect(result.staked).to.be.true
             expect(result.txid).to.equal('staketx')
         })
@@ -227,8 +229,8 @@ describe('ValidatorStakeService', function () {
         })
 
         it('passes --fee-per-kb through to the encoder', async function () {
-            const { calls } = await run({ broadcast: true, feePerKb: '0.0001' }, { xchain: 25000, coin: '0.001' })
-            expect(calls.stake[0].enc).to.deep.equal({ feePerKb: 0.0001 })
+            const { calls } = await run({ broadcast: true, feePerKb: '2000' }, { xchain: 25000, coin: '0.001' })
+            expect(calls.stake[0].enc).to.deep.equal({ feePerKb: 2000 })
         })
     })
 })
@@ -263,7 +265,8 @@ describe('ValidatorStakeService', function () {
         })
 
         it('does nothing when the pubkey already carries a valid stake', async function () {
-            const existing = { status: 'valid', signing_pubkey: PUBKEY, amount: '25000', action_index: '33', activation_block: '150061' }
+            const existing = { status: 'valid', signing_pubkey: PUBKEY, source: ADDRESS,
+                amount: '25000', action_index: '33', activation_block: '150061' }
             const { result, calls, logged } = await run({ broadcast: true }, { xchain: 25000, coin: '0.001', existing })
             expect(result.staked).to.be.false
             expect(result.existing).to.equal(existing)

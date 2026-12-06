@@ -285,3 +285,32 @@ serviceSuite('fetchManifestAtTag()', () => {
         expect(notFound.message).to.not.match(/release manifest lookup/)
     })
 })
+
+serviceSuite('fetchManifestAtTag() release identity', () => {
+    function serveManifest(platformVersion) {
+        const body = JSON.stringify({ platform_version: platformVersion, components: {} })
+        stubs.axiosGet.resolves({ data: { content: Buffer.from(body).toString('base64'), encoding: 'base64' } })
+    }
+
+    it('refuses a signed manifest replayed under a different release tag', async () => {
+        serveManifest('0.8.0')
+        const rejected = await svc.fetchManifestAtTag('v0.9.0').then(
+            () => { throw new Error('should have rejected') }, error => error)
+        expect(rejected.name).to.equal('ReleaseIntegrityError')
+        expect(rejected.message).to.include('v0.9.0')
+        expect(rejected.message).to.include('0.8.0')
+        expect(stubs.verifyManifestForTag.calledOnce).to.equal(true)
+    })
+
+    it('accepts a signed manifest whose version matches the release tag', async () => {
+        serveManifest('0.9.0')
+        expect(await svc.fetchManifestAtTag('v0.9.0')).to.include({ platform_version: '0.9.0' })
+    })
+
+    it('refuses a signed manifest without a platform version', async () => {
+        serveManifest(null)
+        await svc.fetchManifestAtTag('v0.9.0').then(
+            () => { throw new Error('should have rejected') },
+            error => expect(error.name).to.equal('ReleaseIntegrityError'))
+    })
+})

@@ -57,7 +57,7 @@ function stack(module, coin, network) {
     return { module, coin, network, container_id: 'container-id-fixture' }
 }
 
-const HUB_ENV_KEYS = ['HUB_NETWORK', 'BTC_INDEXER_API_URL', 'HUB_API_KEY', 'HUB_ALLOW_UNAUTHENTICATED']
+const HUB_ENV_KEYS = ['HUB_NETWORK', 'BTC_INDEXER_API_URL', 'BTC_INDEXER_URL', 'HUB_API_KEY', 'HUB_ALLOW_UNAUTHENTICATED']
 let savedEnv, savedArgv, registry
 
 function prepareHubConfig() {
@@ -88,61 +88,102 @@ async function hubConfig(validatorService) {
 const btcIndexerUrl = (network) =>
     'http://xchain-node-bitcoin-' + network + '-xchain-indexer:3004'
 
-describe('ConfigService hub network and BTC indexer composition', function () {
+function registerHubNetworkResolutionCases() {
+    // The measured defect: a stock `install dogecoin testnet` left the local hub with
+    // no HUB_NETWORK at all, so its ingest resolved network '' and refused every
+    // on-chain PRICE batch.
+    it('takes the network the running install names when no stack is registered yet', async function () {
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal('testnet')
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal('true')
+    })
+
+    it('prefers the registered stacks over the command tokens', async function () {
+        registry.resolves([
+            stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET),
+            stack(XChainService.XCHAIN_DECODER, Coin.DOGECOIN, Network.TESTNET)
+        ])
+        runningCommand('install', 'litecoin', 'regtest')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal(Network.TESTNET)
+    })
+
+    // One hub serves every stack on the host. Guessing a network for a host that runs
+    // two mis-gates the ingest rules this value exists to gate, so it stays unset.
+    it('leaves HUB_NETWORK unset when the deployment spans two networks', async function () {
+        registry.resolves([
+            stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET),
+            stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.MAINNET)
+        ])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal(undefined)
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal(undefined)
+    })
+
+    it('never overrides the operator host env', async function () {
+        process.env.HUB_NETWORK = Network.MAINNET
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal(Network.MAINNET)
+    })
+}
+
+function registerMainnetKeylessCases() {
+    it('withholds keyless access when an install omits its all-networks argument', async function () {
+        runningCommand('install', 'all', 'bitcoin')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal(undefined)
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal(undefined)
+    })
+
+    // The final deployment network controls the fail-closed mainnet posture even when
+    // the network came from the command rather than the host environment.
+    it('does not change the keyless declaration a mainnet install already got', async function () {
+        runningCommand('install', 'bitcoin', 'mainnet')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal(Network.MAINNET)
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal(undefined)
+    })
+
+    it('withholds keyless access for a registered mainnet stack', async function () {
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.MAINNET)])
+        const cfg = await hubConfig()
+        expect(cfg['HUB_NETWORK']).to.equal(Network.MAINNET)
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal(undefined)
+    })
+
+    it('withholds keyless access for a validator-recorded mainnet', async function () {
+        const validator = Object.assign({}, NO_VALIDATOR, {
+            getValidatorSettings: () => ({ network: Network.MAINNET }),
+            getValidatorEnv: () => ({ HUB_NETWORK: Network.MAINNET })
+        })
+        const cfg = await hubConfig(validator)
+        expect(cfg['HUB_NETWORK']).to.equal(Network.MAINNET)
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal(undefined)
+    })
+
+    it('preserves an explicit keyless declaration on derived mainnet', async function () {
+        process.env.HUB_ALLOW_UNAUTHENTICATED = 'true'
+        runningCommand('install', 'bitcoin', 'mainnet')
+        const cfg = await hubConfig()
+        expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal('true')
+    })
+}
+
+function registerHubNetworkCases() {
+    registerHubNetworkResolutionCases()
+    registerMainnetKeylessCases()
+}
+
+function registerHubNetworkSuite() {
     beforeEach(prepareHubConfig)
     afterEach(cleanHubConfig)
+    describe('HUB_NETWORK', registerHubNetworkCases)
+}
 
-    describe('HUB_NETWORK', function () {
-
-        // The measured defect: a stock `install dogecoin testnet` left the local hub with
-        // no HUB_NETWORK at all, so its ingest resolved network '' and refused every
-        // on-chain PRICE batch.
-        it('takes the network the running install names when no stack is registered yet', async function () {
-            runningCommand('install', 'dogecoin', 'testnet')
-            const cfg = await hubConfig()
-            expect(cfg['HUB_NETWORK']).to.equal('testnet')
-        })
-
-        it('prefers the registered stacks over the command tokens', async function () {
-            registry.resolves([
-                stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET),
-                stack(XChainService.XCHAIN_DECODER, Coin.DOGECOIN, Network.TESTNET)
-            ])
-            runningCommand('install', 'litecoin', 'regtest')
-            const cfg = await hubConfig()
-            expect(cfg['HUB_NETWORK']).to.equal(Network.TESTNET)
-        })
-
-        // One hub serves every stack on the host. Guessing a network for a host that runs
-        // two mis-gates the ingest rules this value exists to gate, so it stays unset.
-        it('leaves HUB_NETWORK unset when the deployment spans two networks', async function () {
-            registry.resolves([
-                stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET),
-                stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.REGTEST)
-            ])
-            runningCommand('install', 'dogecoin', 'testnet')
-            const cfg = await hubConfig()
-            expect(cfg['HUB_NETWORK']).to.equal(undefined)
-        })
-
-        it('never overrides the operator host env', async function () {
-            process.env.HUB_NETWORK = Network.MAINNET
-            runningCommand('install', 'dogecoin', 'testnet')
-            const cfg = await hubConfig()
-            expect(cfg['HUB_NETWORK']).to.equal(Network.MAINNET)
-        })
-
-        // The keyless declaration reads HUB_NETWORK, and a derived mainnet must not turn a
-        // fresh mainnet install into a hub that refuses to boot for a missing key: that
-        // decision stays the operator's, exactly as it was before the derivation.
-        it('does not change the keyless declaration a mainnet install already got', async function () {
-            runningCommand('install', 'bitcoin', 'mainnet')
-            const cfg = await hubConfig()
-            expect(cfg['HUB_NETWORK']).to.equal(Network.MAINNET)
-            expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal('true')
-        })
-    })
-})
+describe('ConfigService hub network and BTC indexer composition', registerHubNetworkSuite)
 
 describe('ConfigService hub network and BTC indexer composition', function () {
     beforeEach(prepareHubConfig)
@@ -188,46 +229,87 @@ describe('ConfigService hub network and BTC indexer composition', function () {
     })
 })
 
-describe('ConfigService hub network and BTC indexer composition', function () {
+function registerBtcIndexerAliasCases() {
+    it('accepts the supported BTC_INDEXER_URL alias without a false warning', async function () {
+        process.env.BTC_INDEXER_URL = 'remote-btc-source'
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['BTC_INDEXER_URL']).to.equal(process.env.BTC_INDEXER_URL)
+        expect(cfg['BTC_INDEXER_API_URL']).to.equal('')
+        expect(console.warn.getCalls().some(c => String(c.args[0]).includes('this hub has no BTC indexer'))).to.equal(false)
+    })
+
+    it('does not compose a second BTC source over the alias', async function () {
+        process.env.BTC_INDEXER_URL = 'remote-btc-source'
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['BTC_INDEXER_API_URL']).to.equal('')
+        expect(cfg['BTC_INDEXER_URL']).to.equal(process.env.BTC_INDEXER_URL)
+    })
+
+    it('warns once by variable name when explicit BTC sources differ', async function () {
+        process.env.BTC_INDEXER_API_URL = 'api-secret-value'
+        process.env.BTC_INDEXER_URL = 'url-secret-value'
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cs = makeConfigService()
+        for (let i = 0; i < 3; i++) await cs.getDefaultConfig(HUB_MODULE_NAME, null, null)
+        const warnings = console.warn.getCalls().map(c => String(c.args[0]))
+            .filter(w => w.includes('BTC_INDEXER_URL_MISMATCH') || w.includes('differs from BTC_INDEXER_URL'))
+        expect(warnings).to.have.length(1)
+        expect(warnings[0]).to.include('BTC_INDEXER_API_URL').and.include('BTC_INDEXER_URL')
+        expect(warnings[0]).not.to.include('api-secret-value').and.not.include('url-secret-value')
+    })
+}
+
+function registerBtcIndexerWarningCases() {
+    // The hub that cannot read a capability snapshot records every on-chain PRICE
+    // batch invalid, silently, for the life of the deployment. Saying so at deploy
+    // time is the only place an operator sees it before their mirror never fills.
+    it('warns, naming the consequence, when nothing can be composed', async function () {
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        await hubConfig()
+        const warnings = console.warn.getCalls().map(c => String(c.args[0]))
+        expect(warnings.some(w => w.includes('BTC_INDEXER_API_URL')
+            && w.includes('insufficient signer stake'))).to.equal(true)
+    })
+
+    // One command composes the hub config many times (measured: 21 on one install),
+    // and a warning printed twenty-one times is a warning nobody reads.
+    it('says it once however often the config is composed', async function () {
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cs = makeConfigService()
+        for (let i = 0; i < 5; i++) await cs.getDefaultConfig(HUB_MODULE_NAME, null, null)
+        const warnings = console.warn.getCalls()
+            .map(c => String(c.args[0]))
+            .filter(w => w.includes('this hub has no BTC indexer'))
+        expect(warnings.length).to.equal(1)
+    })
+}
+
+function registerBtcIndexerSourceCases() {
+    it('never overrides the operator host env', async function () {
+        process.env.BTC_INDEXER_API_URL = 'http://btc-indexer.fixture.invalid:3004'
+        registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.TESTNET)])
+        runningCommand('install', 'dogecoin', 'testnet')
+        const cfg = await hubConfig()
+        expect(cfg['BTC_INDEXER_API_URL']).to.equal('http://btc-indexer.fixture.invalid:3004')
+    })
+
+    registerBtcIndexerAliasCases()
+    registerBtcIndexerWarningCases()
+}
+
+function registerBtcIndexerSourceSuite() {
     beforeEach(prepareHubConfig)
     afterEach(cleanHubConfig)
+    describe('BTC_INDEXER_API_URL', registerBtcIndexerSourceCases)
+}
 
-    describe('BTC_INDEXER_API_URL', function () {
-
-        it('never overrides the operator host env', async function () {
-            process.env.BTC_INDEXER_API_URL = 'http://btc-indexer.fixture.invalid:3004'
-            registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.BITCOIN, Network.TESTNET)])
-            runningCommand('install', 'dogecoin', 'testnet')
-            const cfg = await hubConfig()
-            expect(cfg['BTC_INDEXER_API_URL']).to.equal('http://btc-indexer.fixture.invalid:3004')
-        })
-
-        // The hub that cannot read a capability snapshot records every on-chain PRICE
-        // batch invalid, silently, for the life of the deployment. Saying so at deploy
-        // time is the only place an operator sees it before their mirror never fills.
-        it('warns, naming the consequence, when nothing can be composed', async function () {
-            registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
-            runningCommand('install', 'dogecoin', 'testnet')
-            await hubConfig()
-            const warnings = console.warn.getCalls().map(c => String(c.args[0]))
-            expect(warnings.some(w => w.includes('BTC_INDEXER_API_URL')
-                && w.includes('insufficient signer stake'))).to.equal(true)
-        })
-
-        // One command composes the hub config many times (measured: 21 on one install),
-        // and a warning printed twenty-one times is a warning nobody reads.
-        it('says it once however often the config is composed', async function () {
-            registry.resolves([stack(XChainService.XCHAIN_INDEXER, Coin.DOGECOIN, Network.TESTNET)])
-            runningCommand('install', 'dogecoin', 'testnet')
-            const cs = makeConfigService()
-            for (let i = 0; i < 5; i++) await cs.getDefaultConfig(HUB_MODULE_NAME, null, null)
-            const warnings = console.warn.getCalls()
-                .map(c => String(c.args[0]))
-                .filter(w => w.includes('this hub has no BTC indexer'))
-            expect(warnings.length).to.equal(1)
-        })
-    })
-})
+describe('ConfigService hub network and BTC indexer composition', registerBtcIndexerSourceSuite)
 
 // A validator host declares the network `validator init` recorded, and the host env's value
 // still wins. The stub reproduces getValidatorEnv's own rule for that, so the composed

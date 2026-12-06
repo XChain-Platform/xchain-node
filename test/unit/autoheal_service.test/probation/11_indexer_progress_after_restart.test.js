@@ -166,6 +166,58 @@ async function keepsUnjudgedReadyThenEscalates(ctx) {
     expect(ctx.service.autohealExitCode(later)).to.equal(2)
 }
 
+async function statusReadFailurePreservesSweep(ctx) {
+    const stateFile = path.join(ctx.stateDir, 'autoheal-state.json')
+    fs.writeFileSync(stateFile, JSON.stringify({
+        restarts: { statusError: NOW - 10 * 60000 },
+        unhealthySince: {}, restartCount: { statusError: 1 }, stoppedByAutoheal: {}
+    }))
+    ctx.stubs.db.getAllModuleContainers.resolves([
+        registryRow('xchain-decoder', 'before'),
+        registryRow('xchain-indexer', 'statusError'),
+        registryRow('xchain-decoder', 'after')
+    ])
+    ctx.stubs.getStatusFromContainer.onCall(0).resolves(unhealthyPastGrace())
+    ctx.stubs.getStatusFromContainer.onCall(1).resolves(
+        inspectStatus('healthy', [probe(NOW - 60000, 0)]))
+    ctx.stubs.getStatusFromContainer.onCall(2).resolves(unhealthyPastGrace())
+
+    const result = await ctx.service.runAutoheal({
+        now: NOW, readIndexerStatus: sinon.stub().rejects(new Error('status config incomplete'))
+    })
+    const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
+    expect(result.restarted.map(entry => entry.containerId)).to.deep.equal(['before', 'after'])
+    expect(result.inspectErrors).to.deep.include({
+        module: 'xchain-indexer', coin: 'bitcoin', network: 'regtest',
+        containerId: 'statusError', error: 'status config incomplete'
+    })
+    expect(state.restartCount.statusError).to.equal(1)
+    expect(state.restartCount.before).to.equal(1)
+    expect(state.restartCount.after).to.equal(1)
+    expect(ctx.service.autohealExitCode(result)).to.equal(3)
+}
+
+async function unexpectedRowErrorPreservesSweep(ctx) {
+    const broken = { State: {} }
+    Object.defineProperty(broken.State, 'Status', { get() { throw new Error('broken state getter') } })
+    ctx.stubs.db.getAllModuleContainers.resolves([
+        registryRow('xchain-decoder', 'before'),
+        registryRow('xchain-decoder', 'broken'),
+        registryRow('xchain-decoder', 'after')
+    ])
+    ctx.stubs.getStatusFromContainer.onCall(0).resolves(unhealthyPastGrace())
+    ctx.stubs.getStatusFromContainer.onCall(1).resolves(broken)
+    ctx.stubs.getStatusFromContainer.onCall(2).resolves(unhealthyPastGrace())
+
+    const result = await ctx.service.runAutoheal({ now: NOW })
+    const state = JSON.parse(fs.readFileSync(path.join(ctx.stateDir, 'autoheal-state.json'), 'utf8'))
+    expect(result.restarted.map(entry => entry.containerId)).to.deep.equal(['before', 'after'])
+    expect(result.inspectErrors[0]).to.include({ containerId: 'broken', error: 'broken state getter' })
+    expect(result.skipped.some(entry => entry.reason === 'pass error: broken state getter')).to.equal(true)
+    expect(state.restartCount.before).to.equal(1)
+    expect(state.restartCount.after).to.equal(1)
+}
+
 describe('Autoheal indexer progress after a restart', () => {
     const ctx = useAutoheal()
 
@@ -231,6 +283,12 @@ describe('Autoheal indexer status reads', () => {
         await ctx.service.runAutoheal({ now: NOW + 60000, readIndexerStatus })
         expect(readIndexerStatus.called).to.equal(false)
     })
+
+    it('keeps the sweep and restart stamps when an indexer status read throws',
+        async () => statusReadFailurePreservesSweep(ctx))
+
+    it('continues after an unexpected row error and persists surrounding restarts',
+        async () => unexpectedRowErrorPreservesSweep(ctx))
 
     it('classifies indexer recovery evidence without treating an unreadable body as recovered', () => {
         const classify = ctx.service.classifyIndexerRecovery

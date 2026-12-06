@@ -14,6 +14,35 @@ const { sinon, expect, VALID_CONTAINER_ID, fakeSpawn, mariadbAttempts, makeStubs
 
 describe('DatabaseService', function () {
 
+        describe('assertDatabaseParametersPreflight()', function () {
+
+        it('checks every provisioned venue without writing or changing status', async function () {
+            const stubs = makeStubs()
+            stubs.getInstalledCoinsAndNetworks.resolves({ bitcoin: ['mainnet'], litecoin: ['testnet'] })
+            const ds = loadDatabaseService(stubs)
+            await ds.assertDatabaseParametersPreflight({
+                bitcoin: { mainnet: ['xchain-decoder'] },
+                dogecoin: { regtest: ['xchain-indexer'] }
+            })
+            expect(stubs.assertNoDbCredentialDrift.callCount).to.equal(3)
+            expect(stubs.assertNoDbCredentialDrift.firstCall.args).to.deep.equal([
+                'bitcoin', 'mainnet', { decoder: 'test-pass', indexer: 'test-pass' },
+                { excludeModules: ['xchain-decoder'] }
+            ])
+            expect(stubs.assertNoDbCredentialDrift.secondCall.args[3]).to.deep.equal({ excludeModules: [] })
+            expect(stubs.assertNoDbCredentialDrift.thirdCall.args.slice(0, 2)).to.deep.equal(['dogecoin', 'regtest'])
+            expect(stubs.assertNoDbCredentialDrift.thirdCall.args[3]).to.deep.equal({
+                excludeModules: ['xchain-indexer']
+            })
+            expect(stubs.addContainerToNetwork.called).to.be.false
+            expect(stubs.spawn.called).to.be.false
+            expect(stubs.setStatusUpdated.called).to.be.false
+        })
+        })
+})
+
+describe('DatabaseService', function () {
+
         describe('setDatabaseParameters()', function () {
 
         it('iterates installed coins+networks and adds DB users', async function () {

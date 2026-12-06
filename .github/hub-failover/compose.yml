@@ -45,6 +45,8 @@ x-hub-environment: &hub-environment
   P2P_PORT: 10001
   REQUIRE_SIGNATURES: "true"
   ORACLE_EPOCH_START: 1704067200000
+  ORACLE_ROUND_INTERVAL: 30000
+  ORACLE_SUBMISSION_WINDOW: 10000
   MIN_VALIDATORS: 2
   ORACLE_MIN_SUBMISSIONS: 2
   XCHAIN_HUB_SKIP_MIN_STAKE_ASSERT: 1
@@ -53,6 +55,7 @@ x-hub-environment: &hub-environment
   LTC_INDEXER_URL: http://ltc-indexer:3004
   DOGE_INDEXER_API_URL: http://doge-indexer:3004
   DOGE_INDEXER_URL: http://doge-indexer:3004
+  HUB_CAPABILITY_CONFIG: /etc/xchain-hub/capabilities.json
 
 x-service-healthcheck: &service-healthcheck
   interval: 10s
@@ -65,6 +68,10 @@ x-node-healthcheck: &node-healthcheck
   timeout: 5s
   retries: 60
   start_period: 20s
+
+configs:
+  hub-capabilities:
+    content: '{"CAPABILITIES":{"price":{"MIN_STAKE":"1000.00000000"},"cross_chain":{"MIN_STAKE":"5000.00000000"},"oracle_publish":{"MIN_STAKE":"500.00000000"},"attestation":{"MIN_STAKE":"1000.00000000"},"full_node":{"MIN_STAKE":"2000.00000000"}}}'
 
 services:
   db:
@@ -113,6 +120,9 @@ services:
     ports:
       - "127.0.0.1:${HUB_A_HOST_PORT:-64230}:10000"
       - "127.0.0.1:${HUB_A_P2P_HOST_PORT:-64231}:10001"
+    configs:
+      - source: hub-capabilities
+        target: /etc/xchain-hub/capabilities.json
     healthcheck:
       <<: *service-healthcheck
       test: ["CMD-SHELL", "wget -qO- --post-data='{\"jsonrpc\":\"2.0\",\"method\":\"health\",\"id\":1}' --header='Content-Type: application/json' http://127.0.0.1:10000/ >/dev/null 2>&1"]
@@ -133,10 +143,84 @@ services:
     ports:
       - "127.0.0.1:${HUB_B_HOST_PORT:-64232}:10000"
       - "127.0.0.1:${HUB_B_P2P_HOST_PORT:-64233}:10001"
+    configs:
+      - source: hub-capabilities
+        target: /etc/xchain-hub/capabilities.json
     healthcheck:
       <<: *service-healthcheck
       test: ["CMD-SHELL", "wget -qO- --post-data='{\"jsonrpc\":\"2.0\",\"method\":\"health\",\"id\":1}' --header='Content-Type: application/json' http://127.0.0.1:10000/ >/dev/null 2>&1"]
     restart: unless-stopped
+
+  hub-config-init:
+    image: xchain-node-database
+    depends_on:
+      hub-a:
+        condition: service_healthy
+      hub-b:
+        condition: service_healthy
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:-hub-failover-db}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        db_pass_hex=$$(printf %s "$${MARIADB_ROOT_PASSWORD}" | od -An -tx1 | tr -d ' \n')
+        for database in XChain_Hub_A XChain_Hub_B; do
+          mariadb -h db -uroot -p"$${MARIADB_ROOT_PASSWORD}" "$${database}" -e "
+            INSERT INTO configs (coin, network, module, param_name, param_value) VALUES
+              ('bitcoin', 'regtest', 'xchain-decoder', 'host', 'db'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'port', '3306'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'name', 'XChain_BTC_Regtest_Decoder'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'user', 'root'),
+              ('bitcoin', 'regtest', 'xchain-decoder', 'pass', UNHEX('$${db_pass_hex}')),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'host', 'btc-indexer'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'port', '3004'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'name', 'XChain_BTC_Regtest_Indexer'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('bitcoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}')),
+              ('bitcoin', 'regtest', 'checkpoint', 'db_host', 'db'),
+              ('bitcoin', 'regtest', 'checkpoint', 'db_port', '3306'),
+              ('bitcoin', 'regtest', 'checkpoint', 'name', 'XChain_Hub_A'),
+              ('bitcoin', 'regtest', 'checkpoint', 'user', 'root'),
+              ('bitcoin', 'regtest', 'checkpoint', 'pass', UNHEX('$${db_pass_hex}')),
+              ('litecoin', 'regtest', 'xchain-decoder', 'host', 'db'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'port', '3306'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'name', 'XChain_LTC_Regtest_Decoder'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'user', 'root'),
+              ('litecoin', 'regtest', 'xchain-decoder', 'pass', UNHEX('$${db_pass_hex}')),
+              ('litecoin', 'regtest', 'xchain-indexer', 'host', 'ltc-indexer'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'port', '3004'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'name', 'XChain_LTC_Regtest_Indexer'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('litecoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}')),
+              ('litecoin', 'regtest', 'checkpoint', 'db_host', 'db'),
+              ('litecoin', 'regtest', 'checkpoint', 'db_port', '3306'),
+              ('litecoin', 'regtest', 'checkpoint', 'name', 'XChain_Hub_A'),
+              ('litecoin', 'regtest', 'checkpoint', 'user', 'root'),
+              ('litecoin', 'regtest', 'checkpoint', 'pass', UNHEX('$${db_pass_hex}')),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'host', 'db'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'port', '3306'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'name', 'XChain_DOGE_Regtest_Decoder'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'user', 'root'),
+              ('dogecoin', 'regtest', 'xchain-decoder', 'pass', UNHEX('$${db_pass_hex}')),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'host', 'doge-indexer'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'port', '3004'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'db_host', 'db'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'db_port', '3306'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'name', 'XChain_DOGE_Regtest_Indexer'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'user', 'root'),
+              ('dogecoin', 'regtest', 'xchain-indexer', 'pass', UNHEX('$${db_pass_hex}')),
+              ('dogecoin', 'regtest', 'checkpoint', 'db_host', 'db'),
+              ('dogecoin', 'regtest', 'checkpoint', 'db_port', '3306'),
+              ('dogecoin', 'regtest', 'checkpoint', 'name', 'XChain_Hub_A'),
+              ('dogecoin', 'regtest', 'checkpoint', 'user', 'root'),
+              ('dogecoin', 'regtest', 'checkpoint', 'pass', UNHEX('$${db_pass_hex}'))
+            ON DUPLICATE KEY UPDATE param_value = VALUES(param_value), updated_at = NOW();"
+        done
+    restart: "no"
 
   hub-federation-init:
     image: xchain-node-xchain-hub
@@ -298,6 +382,8 @@ services:
       UTXO_TRACKER_URL: btc-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_DB_NAME: XChain_BTC_Regtest_Indexer
+      LTC_INDEXER_URL: http://ltc-indexer:3004
+      DOGE_INDEXER_URL: http://doge-indexer:3004
     ports:
       - "127.0.0.1:${BTC_INDEXER_HOST_PORT:-64205}:3004"
     healthcheck:
@@ -333,6 +419,34 @@ services:
     healthcheck:
       <<: *service-healthcheck
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3004/status 2>/dev/null | grep -Eq '\"bootstrapped\"[[:space:]]*:[[:space:]]*true'"]
+    restart: unless-stopped
+
+  explorer:
+    image: xchain-node-xchain-explorer
+    depends_on:
+      hub-config-init:
+        condition: service_completed_successfully
+      hub-a:
+        condition: service_healthy
+      btc-indexer:
+        condition: service_healthy
+    environment:
+      NETWORK: regtest
+      HUB_API_HOST: hub-a
+      HUB_PORT: 10000
+      HUB_API_KEY: ${HUB_API_KEY:-hub-failover-bulk}
+      EXPLORER_API_PORT_HTTP: 8080
+      EXPLORER_API_PORT_HTTPS: 8081
+      ALLOW_NO_COLOCATED_HUB_DB: 1
+    ports:
+      - "127.0.0.1:${EXPLORER_HTTP_HOST_PORT}:8080"
+      - "127.0.0.1:${EXPLORER_HTTPS_HOST_PORT}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --post-data='{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}' --header='Content-Type: application/json' http://127.0.0.1:8080/ >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 90
+      start_period: 120s
     restart: unless-stopped
 
   ltc-node:
@@ -474,6 +588,8 @@ services:
       UTXO_TRACKER_URL: ltc-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_DB_NAME: XChain_LTC_Regtest_Indexer
+      BTC_INDEXER_URL: http://btc-indexer:3004
+      DOGE_INDEXER_URL: http://doge-indexer:3004
     ports:
       - "127.0.0.1:${LTC_INDEXER_HOST_PORT:-64214}:3004"
     healthcheck:
@@ -620,6 +736,8 @@ services:
       UTXO_TRACKER_URL: doge-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_DB_NAME: XChain_DOGE_Regtest_Indexer
+      BTC_INDEXER_URL: http://btc-indexer:3004
+      LTC_INDEXER_URL: http://ltc-indexer:3004
     ports:
       - "127.0.0.1:${DOGE_INDEXER_HOST_PORT:-64224}:3004"
     healthcheck:

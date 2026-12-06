@@ -17,9 +17,13 @@
 'use strict'
 
 let crypto, fs, path
+let lockWaitMs, lockStaleMs, lockPollMs
 
 function configure(dependencies) {
     ({ crypto, fs, path } = dependencies)
+    lockWaitMs = dependencies.lockWaitMs ?? 15000
+    lockStaleMs = dependencies.lockStaleMs ?? 10000
+    lockPollMs = dependencies.lockPollMs ?? 10
 }
 
 // Every sidecar write is a read-modify-write, and config loaders run in separate processes
@@ -28,11 +32,8 @@ function configure(dependencies) {
 // keep it, while only the last write lands: a container then runs with a password no later
 // load reads back. A lock whose recorded pid no longer exists was left by a crashed
 // process; one with no readable pid is judged by age, since the critical section is a
-// small file read and write that never takes LOCK_STALE_MS. A reused pid keeps a dead
+// small file read and write that never takes the stale timeout. A reused pid keeps a dead
 // holder's lock looking live until the wait times out with an error naming the file.
-const LOCK_WAIT_MS = 15000
-const LOCK_STALE_MS = 10000
-const LOCK_POLL_MS = 10
 let lockSleeper = null
 
 function sidecarLockPath(filePath) {
@@ -64,35 +65,93 @@ function staleLockStat(lockPath) {
         return null
     }
     // No readable pid: the holder died between create and write, or wrote garbage.
-    return Date.now() - st.mtimeMs > LOCK_STALE_MS ? st : null
+    return Date.now() - st.mtimeMs > lockStaleMs ? st : null
 }
 
-// Move the stale lock aside rather than unlinking by name, so a waiter that lost the
-// race to break it cannot delete the fresh lock the winner has just created. If the
-// inode moved aside is not the one judged stale, it belongs to a live holder: restore it.
-function breakStaleLock(lockPath, staleStat) {
-    const aside = lockPath + "." + process.pid + "." + crypto.randomBytes(6).toString("hex") + ".stale"
-    try { fs.renameSync(lockPath, aside) } catch { return }
+function sameFile(left, right) {
+    return !!left && !!right && left.ino === right.ino && left.dev === right.dev
+}
+
+function sleepForPoll() {
+    if (!lockSleeper) lockSleeper = new Int32Array(new SharedArrayBuffer(4))
+    Atomics.wait(lockSleeper, 0, 0, lockPollMs)
+}
+
+function createReclaimMarker(reclaimPath) {
+    const token = process.pid + ":" + crypto.randomBytes(12).toString("hex")
+    try { fs.writeFileSync(reclaimPath, token, { mode: 0o600, flag: "wx" }) } catch (err) {
+        if (err.code === "EEXIST") return null
+        throw err
+    }
+    return token
+}
+
+function releaseReclaimMarker(reclaimPath, token) {
     try {
-        const moved = fs.statSync(aside)
-        if (moved.ino !== staleStat.ino || moved.dev !== staleStat.dev) fs.linkSync(aside, lockPath)
-    } catch { /* a newer lock already took the name */ }
-    try { fs.unlinkSync(aside) } catch { /* already gone */ }
+        if (String(fs.readFileSync(reclaimPath, "utf8")) === token) fs.unlinkSync(reclaimPath)
+    } catch { /* already released */ }
+}
+
+function restoreMovedLock(aside, lockPath) {
+    const deadline = Date.now() + lockWaitMs
+    for (;;) {
+        try {
+            fs.linkSync(aside, lockPath)
+            fs.unlinkSync(aside)
+            return
+        } catch (err) {
+            if (err.code !== "EEXIST" || Date.now() > deadline) throw err
+            sleepForPoll()
+        }
+    }
+}
+
+// Serialize stale recovery, then re-read both identity and holder liveness before
+// moving the file. Normal acquirers yield while the marker exists, so a restore
+// cannot lose the pathname to a third contender.
+function breakStaleLock(lockPath, observed) {
+    const reclaimPath = lockPath + ".reclaim"
+    const token = createReclaimMarker(reclaimPath)
+    if (!token) return
+    const aside = lockPath + "." + process.pid + "." + crypto.randomBytes(6).toString("hex") + ".stale"
+    try {
+        const current = staleLockStat(lockPath)
+        if (!sameFile(observed, current)) return
+        try { fs.renameSync(lockPath, aside) } catch { return }
+        const moved = (() => { try { return fs.statSync(aside) } catch { return null } })()
+        const movedStale = staleLockStat(aside)
+        if (sameFile(observed, moved) && sameFile(moved, movedStale)) {
+            try { fs.unlinkSync(aside) } catch { /* already gone */ }
+        } else {
+            restoreMovedLock(aside, lockPath)
+        }
+    } finally {
+        releaseReclaimMarker(reclaimPath, token)
+    }
 }
 
 function acquireSidecarLock(lockPath) {
     const dir = path.dirname(lockPath)
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-    const deadline = Date.now() + LOCK_WAIT_MS
-    while (!tryCreateLock(lockPath)) {
-        const stale = staleLockStat(lockPath)
-        if (stale) { breakStaleLock(lockPath, stale); continue }
+    const reclaimPath = lockPath + ".reclaim"
+    const deadline = Date.now() + lockWaitMs
+    for (;;) {
+        if (tryCreateLock(lockPath)) {
+            if (!fs.existsSync(reclaimPath)) return
+            releaseSidecarLock(lockPath)
+        } else {
+            const stale = staleLockStat(lockPath)
+            if (stale) breakStaleLock(lockPath, stale)
+        }
         if (Date.now() > deadline) {
+            if (fs.existsSync(reclaimPath)) {
+                throw new Error(`Timed out waiting for the sidecar lock ${lockPath} and reclaim marker ${reclaimPath}; ` +
+                    "after confirming no xchain-node command is running, remove both files and retry")
+            }
             throw new Error(`Timed out waiting for the sidecar lock ${lockPath}; ` +
                 "if no xchain-node command is running, remove that file and retry")
         }
-        if (!lockSleeper) lockSleeper = new Int32Array(new SharedArrayBuffer(4))
-        Atomics.wait(lockSleeper, 0, 0, LOCK_POLL_MS)
+        sleepForPoll()
     }
 }
 

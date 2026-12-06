@@ -60,6 +60,9 @@ describe('BootstrapNodeTipGuard', function () {
         it('still passes the indexer, which follows the decoder', function () {
             const r = guard.evaluateNodeTipAgainstArchive({ archiveHeight: 964970, chainInfo: settledBehind, serviceWaits: true, module: INDEXER })
             expect(r.verdict).to.equal('behind-wait')
+            expect(r.waitsOn).to.equal('decoder')
+            expect(r.detail).to.match(/xchain-decoder/)
+            expect(r.detail).to.not.match(/WAITING FOR NODE|waits until the node passes/)
         })
 
         it('refuses through the assessment without probing the service or the version', async function () {
@@ -82,6 +85,8 @@ describe('BootstrapNodeTipGuard', function () {
             })
             expect(r.verdict).to.equal('behind-wait')
             expect(r.refuse).to.equal(false)
+            expect(r.waitsOn).to.equal('decoder')
+            expect(logs.join('\n')).to.not.match(/WAITING FOR NODE/)
         })
     })
 })
@@ -105,7 +110,8 @@ describe('BootstrapNodeTipGuard', function () {
                 const [field, value] = Object.entries(fields)[0]
                 expect(r.verdict, field).to.equal('unknown')
                 expect(r.refuse).to.equal(false)
-                expect(r.detail).to.include(`${field} ${value} (unverified)`)
+                expect(r.detail).to.include(`different ${field} (unverified)`)
+                expect(r.detail).to.not.include(String(value))
                 expect(node.called).to.equal(false)
                 expect(probe.called).to.equal(false)
             }

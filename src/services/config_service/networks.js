@@ -23,13 +23,14 @@ const {
 let stateModule, Coin, Network, XChainService, logger, config, peers, readSecretHostEnv
 let HUB_MODULE_NAME, getDockerContainerImageName
 let warnedHubConfigKeys = new Set()
-let hubDefaults = null, configuredHubNetwork = null
+let hubDefaults = null, configuredHubNetwork = null, deploymentHubNetworks = new Set()
 
 function configure(dependencies) {
     ({ stateModule, Coin, Network, XChainService, logger, config, peers, readSecretHostEnv,
         HUB_MODULE_NAME, getDockerContainerImageName } = dependencies)
     warnedHubConfigKeys = new Set()
     hubDefaults = configuredHubNetwork = null
+    deploymentHubNetworks = new Set()
 }
 
 // A command composes the shared hub's config many times, so each deploy-time warning
@@ -83,6 +84,7 @@ async function resolveDeploymentHubNetwork() {
     const networks = configuredHubNetwork ? new Set([configuredHubNetwork])
         : recorded ? new Set([recorded])
         : registered.size > 0 ? registered : new Set(getCommandCoinsAndNetworks().networks)
+    deploymentHubNetworks = new Set(networks)
     if (networks.size === 1) {
         const network = [...networks][0]
         await composeColocatedIndexerUrls(hubDefaults, network, registeredStacks)
@@ -125,7 +127,7 @@ async function composeColocatedIndexerUrls(defaultValues, network, registeredSta
 }
 
 const HUB_PASSTHROUGH_VARS = [
-    "HUB_API_KEY",
+    "HUB_API_KEY", "HUB_FEED_API_KEY",
     "BTC_INDEXER_URL", "LTC_INDEXER_URL", "DOGE_INDEXER_URL",
     "BTC_INDEXER_API_KEY", "LTC_INDEXER_API_KEY", "DOGE_INDEXER_API_KEY",
     "CHECKPOINT_ENABLED", "CHECKPOINT_INTERVAL_BLOCKS", "CHECKPOINT_CONFIRMATIONS",
@@ -167,8 +169,8 @@ const HUB_PASSTHROUGH_VARS = [
 // getblockhashes, DOGE_* configures the ANCHOR/price publisher signer, XDEX_* are single-validator/regtest seams.
 // Only set values are injected, so unset host env leaves the hub's own defaults untouched.
 
-// HUB_API_KEY gates the hub's consensus-affecting write methods. From host env (.env) so
-// it survives `update`; unset leaves the hub keyless.
+// HUB_API_KEY gates the hub's consensus-affecting write methods. HUB_FEED_API_KEY is the
+// only credential its outbound peer catch-up sends. Both survive `update` from host env.
 
 // ANCHOR_CHUNK_RETRY_MS must outlast the utxo-tracker mempool poll (60s on mainnet) or
 // back-to-back same-wallet anchor broadcasts exhaust their retries on a stale UTXO view.
@@ -176,8 +178,8 @@ const HUB_PASSTHROUGH_VARS = [
 // Anchor every Nth checkpoint_seq on-chain (off-multiples stay in the free off-chain
 // mirror); decouples DOGE spend from checkpoint cadence.
 
-// Per-coin confirmation depth the hub waits for before proposing a source leg (coins/index.js resolveConfirmations):
-// a regtest venue pins 1; off regtest the hub clamps a lower value UP to the per-coin default.
+// Guard per-coin confirmation depth drops on regtest. Mainnet and testnet clamp lower values;
+// regtest and standalone honor them, but standalone has no validator peers to diverge from.
 
 // Reverse-proxy trust for the hub express API (rate-limiter IP keying). Default
 // loopback suits Apache on the same host; a proxy in front of the container sets this.
@@ -262,30 +264,48 @@ function configureHubBeforeKey(defaultValues, module) {
                 logger.warn("DOGE_INDEXER_URL differs from DOGE_INDEXER_API_URL; the hub uses DOGE_INDEXER_URL")
             }
         }
+        const btcApiUrl = defaultValues["BTC_INDEXER_API_URL"]
+        if (btcApiUrl && defaultValues["BTC_INDEXER_URL"] && defaultValues["BTC_INDEXER_URL"] !== btcApiUrl) {
+            warnHubConfigOnce("BTC_INDEXER_URL_MISMATCH", "BTC_INDEXER_API_URL differs from BTC_INDEXER_URL; " +
+                "capability and relay reads use BTC_INDEXER_API_URL while checkpoint and cross-chain reads use " +
+                "BTC_INDEXER_URL. Set the variables equal or set only one.")
+        }
     }
 }
 
-// A hub refuses to boot with HUB_API_KEY unset unless keyless is declared (HUB_ALLOW_UNAUTHENTICATED), so declare it for a
-// legitimate keyless posture (single-host regtest, private network) rather than crash-loop; the host env set to false keeps
-// the refusal, and `xchain-node go-live` still refuses a keyless mainnet hub (GoLiveGate).
-
-// MAINNET never gets the declaration (real funds, so fail closed); that only reaches a config-only hub, since validator
-// hubs already refuse keyless boots.
-
-// `validator init` leaves a generated key in the shared hub sidecar; read it here (host env wins) before the keyless
-// declaration, so a node holding a credential deploys authenticated.
+// Preserve the host network before resolution chooses among validator state, registered
+// stacks and command arguments. The keyless decision runs only after those sources and
+// the validator environment have been merged.
 function configureHubAccess(defaultValues) {
-    const hubNetworkIsMainnet = String(defaultValues["HUB_NETWORK"] || "").toLowerCase() === Network.MAINNET
-    if (!defaultValues["HUB_API_KEY"] && defaultValues["HUB_ALLOW_UNAUTHENTICATED"] === undefined
-        && !hubNetworkIsMainnet) {
-        defaultValues["HUB_ALLOW_UNAUTHENTICATED"] = "true"
-        logger.warn("WARNING: HUB_API_KEY is not set, so this hub is deployed with an UNAUTHENTICATED " +
-            "write surface (HUB_ALLOW_UNAUTHENTICATED=true). Anyone who can reach the hub port can drive " +
-            "updateconfig / registervalidator / reportreorg. Set HUB_API_KEY in the host env before " +
-            "exposing this hub beyond a trusted network.")
-    }
     configuredHubNetwork = String(defaultValues["HUB_NETWORK"] || "").toLowerCase() || null
     if (configuredHubNetwork) delete defaultValues["HUB_NETWORK"]
+}
+
+// Declare a legitimate keyless posture only after the deployment network is final.
+// Any mainnet candidate fails closed when resolution is ambiguous, while an explicit
+// HUB_ALLOW_UNAUTHENTICATED value remains the operator's decision.
+function declareKeylessHubAccess(defaultValues) {
+    if (defaultValues["HUB_API_KEY"] || defaultValues["HUB_ALLOW_UNAUTHENTICATED"] !== undefined) return
+    const network = String(defaultValues["HUB_NETWORK"] || "").toLowerCase()
+    if (!network && deploymentHubNetworks.size === 0) {
+        warnHubConfigOnce("HUB_KEYLESS_UNKNOWN_NETWORK",
+            "WARNING: HUB_API_KEY is not set and the deployment network could not be determined, so keyless access " +
+            "was not declared. An omitted network includes mainnet. Set HUB_API_KEY, name a non-mainnet network, " +
+            "or explicitly export HUB_ALLOW_UNAUTHENTICATED=true for a truly private hub.")
+        return
+    }
+    if (network === Network.MAINNET || deploymentHubNetworks.has(Network.MAINNET)) {
+        warnHubConfigOnce("HUB_KEYLESS_MAINNET",
+            "WARNING: HUB_API_KEY is not set for a mainnet hub, so keyless access was not declared. " +
+            "The hub will refuse to boot until HUB_API_KEY is set in the host env, or the operator " +
+            "explicitly exports HUB_ALLOW_UNAUTHENTICATED=true for a truly private hub.")
+        return
+    }
+    defaultValues["HUB_ALLOW_UNAUTHENTICATED"] = "true"
+    logger.warn("WARNING: HUB_API_KEY is not set, so this hub is deployed with an UNAUTHENTICATED " +
+        "write surface (HUB_ALLOW_UNAUTHENTICATED=true). Anyone who can reach the hub port can drive " +
+        "updateconfig / registervalidator / reportreorg. Set HUB_API_KEY in the host env before " +
+        "exposing this hub beyond a trusted network.")
 }
 
 // Operator signer for the on-chain DOGE publishers: with XCHAIN_NODE_HUB_SIGNER_DIR set, ModuleService mounts it read-only at
@@ -333,5 +353,6 @@ module.exports = {
     composeColocatedIndexerUrls,
     configureHubBeforeKey,
     configureHubAccess,
-    configureHubValidator, HUB_PASSTHROUGH_VARS
+    configureHubValidator,
+    declareKeylessHubAccess, HUB_PASSTHROUGH_VARS
 }

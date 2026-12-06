@@ -72,6 +72,7 @@ function makeSdk(chain, hooks = {}) {
     let prevTxid = null
     const sdk = {
         explorer: makeExplorer(chain),
+        getActionFields: () => ['VERSION', 'AMOUNT', 'SIGNING_PUBKEY', 'KEY_PROOF'],
         getBalances: async () => ({ data: [{ tick: 'XCHAIN', amount: String(chain.xchain || 0) }] }),
         requireEncoder: () => ({ getUTXOs: async () => ({ utxos: [
             { txid: prevTxid || 'seed', fullTxid: prevTxid || 'seed', vout: 1, value: '150000', confirmations: 0 }] }) }),
@@ -102,6 +103,7 @@ function runDeps(sdk, command) {
         makeSdk:  () => sdk,
         sdk:      {},
         log:      () => {},
+        signKeyProof: () => 'cd'.repeat(64),
         sendLock: validatorSendLock(command, { acquireCommandLock, config: {} })
     }
 }
@@ -123,6 +125,7 @@ function changingIdentityDeps(sdk, command, change) {
         }),
         makeSdk: () => sdk,
         sdk: {},
+        signKeyProof: () => 'cd'.repeat(64),
         log: () => {},
         sendLock: validatorSendLock(command, { acquireCommandLock, config: {} })
     }

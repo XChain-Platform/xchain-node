@@ -22,9 +22,9 @@ describe('moduleOperations updateModules(): partial update continuation', functi
             'Refusing to rotate the bitcoin regtest MariaDB accounts: a running container uses another password'
         )
         refusal.code = 'DB_CREDENTIAL_DRIFT'
-        stubs.db.getModuleContainer.onFirstCall().resolves('old-dogecoin-container')
-        stubs.db.getModuleContainer.onSecondCall().resolves('new-dogecoin-container')
-        stubs.db.getModuleContainer.onThirdCall().resolves('litecoin-container')
+        stubs.db.getModuleContainerStrict.onFirstCall().resolves('old-dogecoin-container')
+        stubs.db.getModuleContainerStrict.onSecondCall().resolves('new-dogecoin-container')
+        stubs.db.getModuleContainerStrict.onThirdCall().resolves('litecoin-container')
         stubs.installModule.onFirstCall().rejects(refusal)
         stubs.installModule.onSecondCall().resolves('new-litecoin-container')
         const ops = loadOperations(stubs)
@@ -68,7 +68,7 @@ describe('moduleOperations updateModules(): partial update continuation', functi
         }
 
         expect(err).to.equal(refusal)
-        expect(stubs.db.getModuleContainer.callCount).to.equal(2)
+        expect(stubs.db.getModuleContainerStrict.callCount).to.equal(2)
     })
 
     it('rethrows ordinary install failures without attempting later coins', async function () {
@@ -109,6 +109,6 @@ describe('moduleOperations updateModules(): partial update continuation', functi
         } finally { warn.restore() }
 
         expect(err).to.equal(refusal)
-        expect(stubs.db.getModuleContainer.calledOnce).to.be.true
+        expect(stubs.db.getModuleContainerStrict.calledOnce).to.be.true
     })
 })
