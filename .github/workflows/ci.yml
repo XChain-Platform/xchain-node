@@ -37,25 +37,29 @@ jobs:
         run: |
           node -e '
             const path = require("node:path");
+            const fs = require("node:fs");
             const { createRequire } = require("node:module");
             const sdkRoot = path.dirname(require.resolve("@dankest-llc/xchain-sdk/package.json"));
-            // sdk 0.19+ keeps the signing module at src/utils/auth.js; 0.18 had src/auth.js.
-            const authEntry = [path.join(sdkRoot, "src", "utils", "auth.js"), path.join(sdkRoot, "src", "auth.js")]
-              .find(candidate => require("node:fs").existsSync(candidate));
-            if (!authEntry) throw new Error("the SDK signing module was not found under " + sdkRoot);
+            // sdk 1.0.0 signs in src/utils/auth.js through signed_message.js, @bitcoinerlab/secp256k1 and ecpair.
+            const authEntry = path.join(sdkRoot, "src", "utils", "auth.js");
+            if (!fs.existsSync(authEntry)) throw new Error("the SDK signing module was not found under " + sdkRoot);
             const authRequire = createRequire(authEntry);
-            const messageEntry = authRequire.resolve("bitcoinjs-message");
-            const messageRequire = createRequire(messageEntry);
-            const secpEntry = messageRequire.resolve("secp256k1");
-            const secpRequire = createRequire(secpEntry);
-            const ellipticEntry = secpRequire.resolve("elliptic");
+            const signedEntry = authRequire.resolve("./signed_message.js");
+            const authSecpEntry = authRequire.resolve("@bitcoinerlab/secp256k1");
+            const ecpairCompatEntry = authRequire.resolve("./bitcoinjs_compat/ecpair.js");
+            const secpEntry = createRequire(signedEntry).resolve("@bitcoinerlab/secp256k1");
+            const nobleEntry = createRequire(secpEntry).resolve("@noble/curves/secp256k1.js");
+            const ecpairEntry = createRequire(ecpairCompatEntry).resolve("ecpair");
 
             require(authEntry);
 
             for (const [name, resolved] of [
-              ["bitcoinjs-message from SDK auth", messageEntry],
-              ["secp256k1 from bitcoinjs-message", secpEntry],
-              ["elliptic from secp256k1", ellipticEntry]
+              ["signed_message.js from SDK auth", signedEntry],
+              ["@bitcoinerlab/secp256k1 from SDK auth", authSecpEntry],
+              ["@bitcoinerlab/secp256k1 from signed_message.js", secpEntry],
+              ["@noble/curves secp256k1 from @bitcoinerlab/secp256k1", nobleEntry],
+              ["bitcoinjs_compat/ecpair.js from SDK auth", ecpairCompatEntry],
+              ["ecpair from bitcoinjs_compat/ecpair.js", ecpairEntry]
             ]) {
               if (!require.cache[resolved]) {
                 throw new Error(name + " was resolved but not loaded through the SDK signing path");
