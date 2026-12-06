@@ -88,6 +88,22 @@ function loadEmittedSigner(source, encoder, wallet) {
                     signRevealPsbt: () => ({ txHex: 'hex-2', txid: REVEAL })
                 }, wallet || {})
             } }
+            if (id === '@dankest-llc/xchain-sdk/src/carrier/reconcile_encoded.js') {
+                return { reconcileEncoded: () => ({ phaseFunding: [] }) }
+            }
+            if (id === '@dankest-llc/xchain-sdk/src/carrier/reconcile_encoded/script_matching.js') {
+                return { psbtPrevouts: () => [{ script: Buffer.alloc(1), value: 1n }],
+                    scriptForAddress: () => Buffer.alloc(1), takeMatch: () => false }
+            }
+            if (id === '@dankest-llc/xchain-sdk/src/carrier/bind_action_carrier.js') {
+                return { assertCarrierBinding: () => {}, assertPhaseFundingBound: () => {} }
+            }
+            if (id === '@dankest-llc/xchain-sdk/src/carrier/bind_reveal_inputs.js') {
+                return { assertRevealInputsBound: () => {} }
+            }
+            if (id === '@dankest-llc/xchain-sdk/src/protocol/networks.js') {
+                return { getNetwork: () => ({}) }
+            }
             throw new Error('unexpected require in the emitted signer: ' + id)
         },
         module: mod, exports: mod.exports, __dirname: FAKE_SIGNER_DIR, console,
@@ -97,7 +113,7 @@ function loadEmittedSigner(source, encoder, wallet) {
             DOGE_ADDRESS:     'test-address',
             DOGE_ENCODER_URL: 'http://encoder.invalid'
         } },
-        Number, String, Error, Promise, Object
+        Number, String, Error, Promise, Object, Buffer
     }, { filename: 'signer.js' })
     return mod.exports
 }

@@ -177,6 +177,8 @@ const DOGE_SIGNER_ENV_SOURCE = [
     "    get network()   { return process.env.DOGE_NETWORK || ''; },",
     "    get address()   { return process.env.DOGE_ADDRESS || ''; },",
     "    get encoderUrl() { return process.env.DOGE_ENCODER_URL || ''; },",
+    "    get maxFeeSats() { return process.env.DOGE_MAX_PUBLISH_FEE_SATS ?? '100000000'; },",
+    "    get maxPhaseFundingSats() { return process.env.DOGE_MAX_PHASE_FUNDING_SATS ?? '100000000'; },",
     "    get feePerKb()  { return process.env.DOGE_FEE_PER_KB ? Number(process.env.DOGE_FEE_PER_KB) : undefined; }",
     "};",
     "Object.defineProperty(signerEnv, 'wif', { enumerable: false, get() { return process.env.DOGE_WIF || ''; } });"

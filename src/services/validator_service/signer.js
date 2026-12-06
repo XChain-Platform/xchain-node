@@ -106,6 +106,13 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 
 const { XChainSDK } = require('@dankest-llc/xchain-sdk');
+const { reconcileEncoded } = require('@dankest-llc/xchain-sdk/src/carrier/reconcile_encoded.js');
+const { psbtPrevouts, scriptForAddress, takeMatch } =
+    require('@dankest-llc/xchain-sdk/src/carrier/reconcile_encoded/script_matching.js');
+const { assertCarrierBinding, assertPhaseFundingBound } =
+    require('@dankest-llc/xchain-sdk/src/carrier/bind_action_carrier.js');
+const { assertRevealInputsBound } = require('@dankest-llc/xchain-sdk/src/carrier/bind_reveal_inputs.js');
+const { getNetwork } = require('@dankest-llc/xchain-sdk/src/protocol/networks.js');
 
 ${config.DOGE_SIGNER_ENV_SOURCE}
 
@@ -116,6 +123,30 @@ for (const [name, value] of [['DOGE_NETWORK', signerEnv.network], ['DOGE_WIF', s
 }
 
 const sdk = new XChainSDK({ network: signerEnv.network, encoderUrl: signerEnv.encoderUrl });
+const network = getNetwork(signerEnv.network);
+
+function reconcileIntent(label) {
+    return { network, changeAddresses: [signerEnv.address], callerIdentities: [signerEnv.address],
+        customOutputs: null, maxFeeSats: signerEnv.maxFeeSats, label };
+}
+
+function refuse(label, code, detail) {
+    throw Object.assign(new Error(label + ': ' + detail), { code });
+}
+
+function assertPublisherInputs(psbtHex, label, verifiedLegs = []) {
+    const owned = scriptForAddress(signerEnv.address, network);
+    if (!owned) refuse(label, 'UNKNOWN_PUBLISHER_ADDRESS', 'publisher address cannot be parsed');
+    const prevouts = psbtPrevouts(psbtHex);
+    if (!prevouts || !prevouts.length)
+        refuse(label, 'UNRECONCILABLE_PSBT', 'inputs carry no readable previous outputs');
+    const legs = verifiedLegs.map(leg => ({ script: leg.script, value: leg.value }));
+    prevouts.forEach((prevout, index) => {
+        if (Buffer.from(prevout.script).equals(Buffer.from(owned))) return;
+        if (takeMatch(legs, prevout.script, prevout.value)) return;
+        refuse(label, 'FOREIGN_INPUT', 'input ' + index + ' does not spend the publisher address');
+    });
+}
 
 function requireEncoder() {
     return typeof sdk.requireEncoder === 'function' ? sdk.requireEncoder() : sdk['_requireEncoder']();
@@ -137,7 +168,8 @@ module.exports = {
     async broadcast(payload) {
         const encoder = requireEncoder();
 
-        const txParams = { data: payload, pubkey: signerEnv.address, change: signerEnv.address, encoding: 'P2SH' };
+        const txParams = { data: payload, pubkey: signerEnv.address, change: signerEnv.address,
+            encoding: 'P2SH', attachPrevTx: true };
         if (signerEnv.feePerKb !== undefined) txParams.feePerKb = signerEnv.feePerKb;
 
         // Both transactions are built and signed before either is broadcast. The
@@ -148,8 +180,18 @@ module.exports = {
         let signed, spendSigned = null, twoPhase;
         try {
             const encoded = await encoder.createTx(txParams);
-            signed   = sdk.wallet.signPsbt(encoded.psbt, signerEnv.wif);
             twoPhase = encoded.encoding === 'P2SH' || encoded.encoding === 'P2WSH';
+            assertPublisherInputs(encoded.psbt, 'publish transaction');
+            const phase1 = reconcileEncoded(encoded.psbt, Object.assign(reconcileIntent('publish transaction'), {
+                phaseShapes: twoPhase ? ['p2sh', 'p2wsh'] : [],
+                maxPhaseFundingSats: twoPhase ? signerEnv.maxPhaseFundingSats : null
+            }));
+            assertCarrierBinding({ psbt: encoded.psbt, actionString: payload, encoding: encoded.encoding,
+                carrierScripts: encoded.carrierScripts, network, callerIdentities: [signerEnv.address],
+                rawData: null, label: 'publish transaction' });
+            assertPhaseFundingBound({ phaseFunding: phase1.phaseFunding, carrierScripts: encoded.carrierScripts,
+                encoding: encoded.encoding, network, label: 'publish transaction' });
+            signed = sdk.wallet.signPsbt(encoded.psbt, signerEnv.wif);
             if (twoPhase) {
                 const spendParams = {
                     pubkey:   signerEnv.address,
@@ -157,10 +199,21 @@ module.exports = {
                     p2shHex:  signed.txHex,
                     data:     payload,
                     encoding: encoded.encoding,
-                    change:   signerEnv.address
+                    change:   signerEnv.address,
+                    attachPrevTx: true
                 };
                 if (signerEnv.feePerKb !== undefined) spendParams.feePerKb = signerEnv.feePerKb;
                 const spendResult = await encoder.spendP2sh(spendParams);
+                assertRevealInputsBound({ psbt: spendResult.psbt, commitTxHex: signed.txHex,
+                    carrierScripts: encoded.carrierScripts, encoding: encoded.encoding, network,
+                    label: 'publish reveal' });
+                // Admit carrier inputs only after binding them to the verified publisher-funded commit.
+                assertPublisherInputs(spendResult.psbt, 'publish reveal', phase1.phaseFunding);
+                reconcileEncoded(spendResult.psbt, Object.assign(reconcileIntent('publish reveal'), {
+                    requiredSpends: phase1.phaseFunding, trustedPrevTxs: [signed.txHex]
+                }));
+                assertCarrierBinding({ psbt: spendResult.psbt, actionString: payload, rawData: null,
+                    network, label: 'publish reveal', allowRevealTag: true });
                 spendSigned = sdk.wallet.signRevealPsbt(spendResult.psbt, signerEnv.wif);
             }
         } catch (err) {
@@ -194,6 +247,8 @@ module.exports = {
     // phase-1 pipeline and balance plumbing use this; broadcast() above takes
     // precedence when both are exported.
     async walletSign(psbtHex) {
+        assertPublisherInputs(psbtHex, 'walletSign transaction');
+        reconcileEncoded(psbtHex, reconcileIntent('walletSign transaction'));
         return sdk.wallet.signPsbt(psbtHex, signerEnv.wif).txHex;
     }
 };
