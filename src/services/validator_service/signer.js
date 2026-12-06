@@ -107,10 +107,8 @@ require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 
 const { XChainSDK } = require('@dankest-llc/xchain-sdk');
 const { reconcileEncoded } = require('@dankest-llc/xchain-sdk/src/carrier/reconcile_encoded.js');
-const { psbtPrevouts, scriptForAddress, takeMatch } =
-    require('@dankest-llc/xchain-sdk/src/carrier/reconcile_encoded/script_matching.js');
-const { assertCarrierBinding, assertPhaseFundingBound } =
-    require('@dankest-llc/xchain-sdk/src/carrier/bind_action_carrier.js');
+const { psbtPrevouts, scriptForAddress, takeMatch } = require('@dankest-llc/xchain-sdk/src/carrier/reconcile_encoded/script_matching.js');
+const { assertCarrierBinding, assertPhaseFundingBound } = require('@dankest-llc/xchain-sdk/src/carrier/bind_action_carrier.js');
 const { assertRevealInputsBound } = require('@dankest-llc/xchain-sdk/src/carrier/bind_reveal_inputs.js');
 const { getNetwork } = require('@dankest-llc/xchain-sdk/src/protocol/networks.js');
 
