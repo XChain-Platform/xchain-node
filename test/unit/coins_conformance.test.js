@@ -47,85 +47,88 @@ const CANON_VERDICT = siblingCheckout(__dirname, CANON_DIR);
 // Keep in lockstep with FILES in xchain-hub/bin/sync-coins.sh.
 const VENDORED_FILES = ['BTC.js', 'LTC.js', 'DOGE.js', 'index.js', 'consensus_pin.js'];
 
-describe('coin-registry conformance (vendored copy) @regression', function(){
-
-    describe('pin == consensusHash over the vendored files', function(){
-        for(const net of coins.NETWORKS){
-            const pin = CONSENSUS_CONFIG_PIN[net];
-            for(const tick of coins.ALLOWED_COINS){
-                it(`${tick}/${net} vendored pin matches the vendored consensusHash`, function(){
-                    // Require every coin pinned on an armed network, as the canonical hub pin test does.
-                    assert.ok(pin && pin[tick], `${tick}/${net} has no pin; every ALLOWED_COINS coin must be pinned`);
-                    assert.strictEqual(coins.consensusHash(tick, net), String(pin[tick]).toLowerCase());
-                });
-            }
-        }
-        it('mainnet pins cover every shipped coin', function(){
-            assert.deepStrictEqual(Object.keys(CONSENSUS_CONFIG_PIN.mainnet), coins.ALLOWED_COINS);
-        });
-        it('verifyConsensusPin passes for every network on the vendored bundle', function(){
-            for(const net of coins.NETWORKS)
-                assert.deepStrictEqual(coins.verifyConsensusPin(net), { ok: true, skipped: false });
-        });
-    });
-
-    describe('entrypoint consensus pin guard', function(){
-        it('runs before command parsing', function(){
-            const source = fs.readFileSync(CLI_PATH, 'utf8');
-            const verifyAt = source.indexOf('verifyConsensusPinsAtBoot()');
-            const parseAt = source.indexOf('parseCommand()');
-            assert.ok(verifyAt > -1, 'entrypoint does not invoke the consensus pin guard');
-            assert.ok(parseAt > verifyAt, 'command parsing starts before consensus pins are verified');
-        });
-
-        it('checks every network and propagates the first mismatch', function(){
-            const calls = [];
-            const mismatch = new Error('pin mismatch');
-            const fakeCoins = {
-                NETWORKS: ['mainnet', 'testnet', 'regtest'],
-                verifyConsensusPin(network){
-                    calls.push(network);
-                    if(network === 'testnet') throw mismatch;
-                }
-            };
-            assert.throws(() => verifyConsensusPinsAtBoot(fakeCoins), err => err === mismatch);
-            assert.deepStrictEqual(calls, ['mainnet', 'testnet']);
-        });
-
-        it('accepts the shipped coin files without skipping verification', function(){
-            assert.doesNotThrow(() => verifyConsensusPinsAtBoot(coins));
-            assert.deepStrictEqual(coins.verifyConsensusPin('mainnet'), { ok: true, skipped: false });
-        });
-
+function pinMatchesHashSuite(){
+    for(const net of coins.NETWORKS){
+        const pin = CONSENSUS_CONFIG_PIN[net];
         for(const tick of coins.ALLOWED_COINS){
-            it(`refuses a tampered ${tick} mainnet consensus subset`, function(){
-                const bundled = require(`../../src/coins/${tick}.js`);
-                const tampered = JSON.parse(JSON.stringify(bundled));
-                tampered.networks.mainnet.firstBlock += 1;
-                const bootCoins = proxyquire('../../src/coins', {
-                    [`./${tick}.js`]: tampered,
-                });
-                assert.throws(
-                    () => verifyConsensusPinsAtBoot(bootCoins),
-                    new RegExp(`CONSENSUS CONFIG PIN MISMATCH for ${tick}/mainnet`)
-                );
+            it(`${tick}/${net} vendored pin matches the vendored consensusHash`, function(){
+                // Require every coin pinned on an armed network, as the canonical hub pin test does.
+                assert.ok(pin && pin[tick], `${tick}/${net} has no pin; every ALLOWED_COINS coin must be pinned`);
+                assert.strictEqual(coins.consensusHash(tick, net), String(pin[tick]).toLowerCase());
             });
         }
+    }
+    it('mainnet pins cover every shipped coin', function(){
+        assert.deepStrictEqual(Object.keys(CONSENSUS_CONFIG_PIN.mainnet), coins.ALLOWED_COINS);
+    });
+    it('verifyConsensusPin passes for every network on the vendored bundle', function(){
+        for(const net of coins.NETWORKS)
+            assert.deepStrictEqual(coins.verifyConsensusPin(net), { ok: true, skipped: false });
+    });
+}
+
+function entrypointGuardSuite(){
+    it('runs before command parsing', function(){
+        const source = fs.readFileSync(CLI_PATH, 'utf8');
+        const verifyAt = source.indexOf('verifyConsensusPinsAtBoot()');
+        const parseAt = source.indexOf('parseCommand()');
+        assert.ok(verifyAt > -1, 'entrypoint does not invoke the consensus pin guard');
+        assert.ok(parseAt > verifyAt, 'command parsing starts before consensus pins are verified');
     });
 
-    describe('byte-identity to canonical xchain-hub/src/coins', function(){
-        before(function(){
-            if(!CANON_VERDICT.usable)
-                return skipOrFail(this, CANON_VERDICT, 'the canonical coin-registry guard');
-        });
+    it('checks every network and propagates the first mismatch', function(){
+        const calls = [];
+        const mismatch = new Error('pin mismatch');
+        const fakeCoins = {
+            NETWORKS: ['mainnet', 'testnet', 'regtest'],
+            verifyConsensusPin(network){
+                calls.push(network);
+                if(network === 'testnet') throw mismatch;
+            }
+        };
+        assert.throws(() => verifyConsensusPinsAtBoot(fakeCoins), err => err === mismatch);
+        assert.deepStrictEqual(calls, ['mainnet', 'testnet']);
+    });
 
-        VENDORED_FILES.forEach(function(f){
-            it(f + ' is byte-identical to the canonical xchain-hub copy', function(){
-                const local = fs.readFileSync(path.join(LOCAL_COINS_DIR, f), 'utf8');
-                const canon = fs.readFileSync(path.join(CANON_DIR, f), 'utf8');
-                assert.strictEqual(local, canon,
-                    f + ' drifted from canonical xchain-hub/src/coins; run xchain-hub/bin/sync-coins.sh to resync');
+    it('accepts the shipped coin files without skipping verification', function(){
+        assert.doesNotThrow(() => verifyConsensusPinsAtBoot(coins));
+        assert.deepStrictEqual(coins.verifyConsensusPin('mainnet'), { ok: true, skipped: false });
+    });
+
+    for(const tick of coins.ALLOWED_COINS){
+        it(`refuses a tampered ${tick} mainnet consensus subset`, function(){
+            const bundled = require(`../../src/coins/${tick}.js`);
+            const tampered = JSON.parse(JSON.stringify(bundled));
+            tampered.networks.mainnet.firstBlock += 1;
+            const bootCoins = proxyquire('../../src/coins', {
+                [`./${tick}.js`]: tampered,
             });
+            assert.throws(
+                () => verifyConsensusPinsAtBoot(bootCoins),
+                new RegExp(`CONSENSUS CONFIG PIN MISMATCH for ${tick}/mainnet`)
+            );
+        });
+    }
+}
+
+function byteIdentitySuite(){
+    before(function(){
+        if(!CANON_VERDICT.usable)
+            return skipOrFail(this, CANON_VERDICT, 'the canonical coin-registry guard');
+    });
+
+    VENDORED_FILES.forEach(function(f){
+        it(f + ' is byte-identical to the canonical xchain-hub copy', function(){
+            const local = fs.readFileSync(path.join(LOCAL_COINS_DIR, f), 'utf8');
+            const canon = fs.readFileSync(path.join(CANON_DIR, f), 'utf8');
+            assert.strictEqual(local, canon,
+                f + ' drifted from canonical xchain-hub/src/coins; run xchain-hub/bin/sync-coins.sh to resync');
         });
     });
+}
+
+describe('coin-registry conformance (vendored copy) @regression', function(){
+    describe('pin == consensusHash over the vendored files', pinMatchesHashSuite);
+    describe('entrypoint consensus pin guard', entrypointGuardSuite);
+    describe('byte-identity to canonical xchain-hub/src/coins', byteIdentitySuite);
 });
