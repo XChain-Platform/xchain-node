@@ -13,8 +13,13 @@ const { test } = require('node:test')
 const ROOT = path.join(__dirname, '..')
 const BASE_PATH = path.join(ROOT, '.github/hub-failover/compose.yml')
 const OVERRIDE_PATH = path.join(ROOT, '.github/hub-failover/compose.testnet-ids.yml')
+const COMPOSE_PATHS = [
+    BASE_PATH,
+    path.join(ROOT, '.github/attest-mirror/compose.yml')
+]
 const HUBS = ['hub-a', 'hub-b']
 const PEER_LIST_KEYS = ['P2P_PEERS', 'SEED_NODES']
+const TICKERS = { bitcoin: 'BTC', litecoin: 'LTC', dogecoin: 'DOGE' }
 
 function load (file) {
     return fs.readFileSync(file, 'utf8')
@@ -57,6 +62,24 @@ function isUrl (value) {
     } catch {
         return false
     }
+}
+
+function composeServices (source) {
+    const services = block(source, 'services:', 0)
+    return keysAt(services, 2).map((name) => ({ name, source: block(services, `  ${name}:`, 2) }))
+}
+
+function indexerRoutes (services) {
+    const routes = new Map()
+    for (const service of services) {
+        const image = service.source.match(/^ +image: xchain-node-(bitcoin|litecoin|dogecoin)-([a-z]+)-xchain-indexer$/m)
+        if (!image || routes.has(`${image[1]}/${image[2]}`)) continue
+        routes.set(`${image[1]}/${image[2]}`, {
+            variable: `INDEXER_API_URL_${TICKERS[image[1]]}_${image[2].toUpperCase()}`,
+            value: `http://${service.name}:3004`
+        })
+    }
+    return routes
 }
 
 test('hub failover testnet identities preserve peer URLs and all other compose settings', () => {
@@ -113,5 +136,23 @@ test('hub failover testnet identities preserve peer URLs and all other compose s
 
     for (const validatorId of validatorIds.values()) {
         assert.equal(override.split(validatorId).length - 1, 2)
+    }
+})
+
+test('compose explorers route every running chain to its indexer service', () => {
+    for (const composePath of COMPOSE_PATHS) {
+        const services = composeServices(load(composePath))
+        const routes = indexerRoutes(services)
+        assert.ok(routes.size > 0, `${composePath} must run an indexer`)
+
+        const explorers = services.filter((service) => /^ +image: xchain-node-xchain-explorer$/m.test(service.source))
+        assert.ok(explorers.length > 0, `${composePath} must run an explorer`)
+        for (const explorer of explorers) {
+            const environment = block(explorer.source, '    environment:', 4)
+            for (const [chain, route] of routes) {
+                assert.equal(scalar(environment, route.variable), route.value,
+                    `${composePath} explorer must route ${chain} to ${route.value}`)
+            }
+        }
     }
 })
