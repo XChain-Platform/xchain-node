@@ -200,6 +200,7 @@ module.exports = {
     ensureHubApiKey,
     applyHubApiKeyFromSidecar,
     readHubApiKey,
+    getRegisteredCoinStacks: networks.getRegisteredCoinStacks,
     filterCommandParameters,
     resolveArgs
 }
