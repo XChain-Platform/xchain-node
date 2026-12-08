@@ -30,8 +30,8 @@
  * ceiling. So a wedge a restart does not clear costs one restart per
  * cooldown, then per 2x, 4x, 8x... rather than one per cooldown forever.
  * The counter is dropped only on evidence the container recovered. For the
- * indexer, a retained pass beyond probation also needs a post-restart commit
- * or a ready status; an indexer that reports not ready instead escalates
+ * indexer, only a post-restart commit clears the count. A ready status without
+ * a post-restart commit keeps the count; a not-ready indexer instead escalates
  * after one restart, without another restart.
  * There is deliberately no attempt cap: backoff ends churn without leaving a recoverable service down forever.
  * The escalation path instead: once a container has been restarted twice
