@@ -348,6 +348,7 @@ module.exports = {
     // unset, and a deployment with no BTC indexer to compose is warned about.
     configure,
     warnHubConfigOnce,
+    getRegisteredCoinStacks,
     resolveDeploymentHubNetwork,
     hasBitcoinIndexer,
     composeColocatedIndexerUrls,
