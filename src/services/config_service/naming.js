@@ -39,6 +39,10 @@ function createContainerNames(dependencies) {
         return `${prefix}${XChainService.XCHAIN_UTXO_TRACKER}${SEP}${coin}-${network}-data`
     }
 
+    function getHubDataVolumeName() {
+        return `${NODE_PREFIX}${SEP}hub${SEP}data`
+    }
+
     function getDockerNetwork(coin, network) {
         return NODE_PREFIX
             + (coin !== "" ? SEP + coin : "")
@@ -49,6 +53,7 @@ function createContainerNames(dependencies) {
         getDockerContainerImageNamePrefix,
         getDockerContainerImageName,
         getUtxoTrackerVolumeName,
+        getHubDataVolumeName,
         getDockerNetwork
     }
 }

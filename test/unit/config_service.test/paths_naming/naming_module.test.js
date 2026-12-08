@@ -45,14 +45,16 @@ describe('config_service/naming containers and networks', function () {
             .to.equal('xchain-node-bitcoin-mainnet-xchain-decoder')
     })
 
-    it('keeps the default tracker volume name and scopes non-default stacks', function () {
+    it('derives tracker and hub data volume names from the configured prefix', function () {
         configure()
         expect(naming.getUtxoTrackerVolumeName('bitcoin', 'mainnet'))
             .to.equal('xchain-utxo-tracker-bitcoin-mainnet-data')
+        expect(naming.getHubDataVolumeName()).to.equal('xchain-node-hub-data')
 
         configure({ NODE_PREFIX: 'xchain-blue' })
         expect(naming.getUtxoTrackerVolumeName('bitcoin', 'mainnet'))
             .to.equal('xchain-blue-xchain-utxo-tracker-bitcoin-mainnet-data')
+        expect(naming.getHubDataVolumeName()).to.equal('xchain-blue-hub-data')
     })
 
     it('builds Docker networks with optional coin and network segments', function () {

@@ -171,7 +171,7 @@ function configServiceBasics7() {
 // ModuleService.buildAndUp, moduleOperations.resetModules, and all three
 // BootstrapService sites so they can no longer drift from each other.
 function configServiceBasics8() {
-    const { getUtxoTrackerVolumeName } = require('../../src/services/config_service')
+    const { getUtxoTrackerVolumeName, getHubDataVolumeName } = require('../../src/services/config_service')
 
     it('keeps the legacy unprefixed name under the default NODE_PREFIX', function () {
         expect(getUtxoTrackerVolumeName('bitcoin', 'mainnet')).to.equal('xchain-utxo-tracker-bitcoin-mainnet-data')
@@ -179,10 +179,18 @@ function configServiceBasics8() {
 
     it('prefixes the name under a non-default NODE_PREFIX', function () {
         const stubbedConstants = configStub({ NODE_PREFIX: 'xchain-fed' })
-        const { getUtxoTrackerVolumeName: getName } = proxyquire('../../src/services/config_service', {
+        const {
+            getUtxoTrackerVolumeName: getName,
+            getHubDataVolumeName: getHubName
+        } = proxyquire('../../src/services/config_service', {
             '../config/index': stubbedConstants
         })
         expect(getName('bitcoin', 'regtest')).to.equal('xchain-fed-xchain-utxo-tracker-bitcoin-regtest-data')
+        expect(getHubName()).to.equal('xchain-fed-hub-data')
+    })
+
+    it('scopes the hub data volume to the default NODE_PREFIX', function () {
+        expect(getHubDataVolumeName()).to.equal('xchain-node-hub-data')
     })
 
 }
