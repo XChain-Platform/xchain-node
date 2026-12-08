@@ -15,6 +15,8 @@
  * Commander setup and command definitions
  ********************************************************************/
 const { validatorSendLock } = require('./dispatch')
+const { indexerCoverage } = require('../validator/indexer_coverage')
+const { getRegisteredCoinStacks } = require('../services/config_service')
 
 function registerPs(program, deps) {
     const { getStatus } = deps
@@ -267,6 +269,20 @@ function printRollcallStatus(rollcall, coins) {
     }
 }
 
+function printIndexerCoverage(coverage) {
+    console.log('')
+    console.log('  indexers per origin coin:')
+    for (const origin of coverage) {
+        console.log('    ' + origin.coin + ': ' + (origin.configured
+            ? 'configured (' + origin.source + ')'
+            : 'missing'))
+        if (!origin.configured) {
+            console.log('  WARNING: no ' + origin.coin + ' indexer URL; validator abstains on bridge and policy rounds for ' +
+                origin.coin + '-origin transfers')
+        }
+    }
+}
+
 async function showValidatorStatus(deps) {
     const { getValidatorSettings, isInitialized, getRollcallStatus } = deps
     const s = getValidatorSettings()
@@ -278,6 +294,9 @@ async function showValidatorStatus(deps) {
         const { w, coins } = printValidatorConfiguration(s, deps)
         const rollcall = await getRollcallStatus(w, (w && w.network) || s.network)
         printRollcallStatus(rollcall, coins)
+        const registeredStacks = await (deps.getRegisteredCoinStacks || getRegisteredCoinStacks)()
+        const coverage = indexerCoverage(deps.config.hostEnv(), registeredStacks, (w && w.network) || s.network)
+        printIndexerCoverage(coverage)
             console.log('')
             console.log('  On-chain membership: xchain-node validator stake   (dry run shows balances and the stake)')
             console.log('  Capability drift   : xchain-node validator drift   (compares this against the indexer)')
