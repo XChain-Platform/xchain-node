@@ -92,6 +92,10 @@ function makeConfigServiceStub(constantsOverride) {
             const prefix = nodePrefix === DEFAULT_NODE_PREFIX ? '' : `${nodePrefix}-`
             return `${prefix}xchain-utxo-tracker-${coin}-${net}-data`
         },
+        getHubDataVolumeName: () => {
+            const nodePrefix = (constantsOverride && constantsOverride.NODE_PREFIX) || DEFAULT_NODE_PREFIX
+            return `${nodePrefix}-hub-data`
+        },
         validatePort: (v) => { if (typeof v === 'number') return Number.isInteger(v) && v >= 1 && v <= 65535; if (typeof v === 'string' && /^\d+$/.test(v)) { const p = parseInt(v, 10); return p >= 1 && p <= 65535 } return false },
         getDefaultConfig: sinon.stub().resolves({
             'NETWORK': 'bitcoin-mainnet',
