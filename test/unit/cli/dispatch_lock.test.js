@@ -30,7 +30,7 @@ function buildProgram(deps) {
     program.exitOverride()
     program.option('--verbose').option('--no-telemetry')
     installDispatch(program, deps)
-    for (const name of ['install', 'update', 'reset', 'bootstrap', 'ps', 'logs', 'exec', 'shell'])
+    for (const name of ['install', 'update', 'reset', 'bootstrap', 'ps', 'logs', 'exec', 'shell', 'db-root-run'])
         program.command(name).allowUnknownOption().argument('[args...]').action(deps.action)
     program.command('clear-reorg-halt').argument('<chain>').argument('<network>')
         .option('--reason <text>').option('--dry-run').action(deps.action)
@@ -123,6 +123,28 @@ function registerRehearsalLockTests() {
     })
 }
 
+function registerDbRootRunDispatchTest() {
+    it('db-root-run skips preCheck so its stdout stays a clean database stream', async function () {
+        const deps = await run(['db-root-run'])
+        expect(deps.acquireCommandLock.called).to.be.false
+        expect(deps.preCheck.called).to.be.false
+        expect(deps.action.calledOnce).to.be.true
+    })
+}
+
+function registerBootstrapRepublishClearTest() {
+    it('bootstrap-republish-clear holds the reset lock without running preCheck', async function () {
+        const deps = await run([
+            'bootstrap-republish-clear', 'xchain-decoder:bitcoin:testnet',
+            '--at', '2026-09-01T01:00:00Z'
+        ])
+        expect(deps.acquireCommandLock.calledOnceWith({ command: 'bootstrap-republish-clear', waitMs: 0 })).to.be.true
+        expect(deps.preCheck.called).to.be.false
+        expect(deps.release.called).to.be.false
+        expect(deps.action.calledOnce).to.be.true
+    })
+}
+
 describe('CLI dispatch: commands that hold the lock through their action', function () {
     beforeEach(snapshotListeners)
     afterEach(restoreListeners)
@@ -169,16 +191,8 @@ describe('CLI dispatch: commands that hold the lock through their action', funct
         expect(deps.release.called).to.be.false
     })
 
-    it('bootstrap-republish-clear holds the reset lock without running preCheck', async function () {
-        const deps = await run([
-            'bootstrap-republish-clear', 'xchain-decoder:bitcoin:testnet',
-            '--at', '2026-09-01T01:00:00Z'
-        ])
-        expect(deps.acquireCommandLock.calledOnceWith({ command: 'bootstrap-republish-clear', waitMs: 0 })).to.be.true
-        expect(deps.preCheck.called).to.be.false
-        expect(deps.release.called).to.be.false
-        expect(deps.action.calledOnce).to.be.true
-    })
+    registerBootstrapRepublishClearTest()
+    registerDbRootRunDispatchTest()
 
     registerRehearsalLockTests()
 })
