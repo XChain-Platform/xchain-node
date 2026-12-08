@@ -2,6 +2,7 @@
 'use strict'
 
 const config = require('../../config')
+const { registerDbDumpCommands } = require('./db_dump_commands')
 
 function registerExec(program, deps) {
     const { filterCommandParameters, execModules } = deps
@@ -94,6 +95,7 @@ function registerShell(program, deps) {
 }
 
 function registerToolCommands(program, deps) {
+    registerDbDumpCommands(program, deps)
     registerExec(program, deps)
     registerClearReorgHalt(program, deps)
     registerRestoreDump(program, deps)
