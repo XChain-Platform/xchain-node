@@ -31,6 +31,7 @@
 const assert = require('assert');
 const fs     = require('fs');
 const path   = require('path');
+const proxyquire = require('proxyquire').noCallThru();
 const { siblingCheckout, skipOrFail } = require('../helpers/sibling_checkout.js');
 
 const coins = require('../../src/coins');
@@ -51,17 +52,20 @@ describe('coin-registry conformance (vendored copy) @regression', function(){
     describe('pin == consensusHash over the vendored files', function(){
         for(const net of coins.NETWORKS){
             const pin = CONSENSUS_CONFIG_PIN[net];
-            if(pin === null || pin === undefined) continue; // pre-arm (mainnet)
             for(const tick of coins.ALLOWED_COINS){
                 it(`${tick}/${net} vendored pin matches the vendored consensusHash`, function(){
                     // Require every coin pinned on an armed network, as the canonical hub pin test does.
-                    assert.ok(pin[tick], `${tick}/${net} has no pin on an armed network; every ALLOWED_COINS coin must be pinned`);
+                    assert.ok(pin && pin[tick], `${tick}/${net} has no pin; every ALLOWED_COINS coin must be pinned`);
                     assert.strictEqual(coins.consensusHash(tick, net), String(pin[tick]).toLowerCase());
                 });
             }
         }
+        it('mainnet pins cover every shipped coin', function(){
+            assert.deepStrictEqual(Object.keys(CONSENSUS_CONFIG_PIN.mainnet), coins.ALLOWED_COINS);
+        });
         it('verifyConsensusPin passes for every network on the vendored bundle', function(){
-            for(const net of coins.NETWORKS) coins.verifyConsensusPin(net);
+            for(const net of coins.NETWORKS)
+                assert.deepStrictEqual(coins.verifyConsensusPin(net), { ok: true, skipped: false });
         });
     });
 
@@ -87,6 +91,26 @@ describe('coin-registry conformance (vendored copy) @regression', function(){
             assert.throws(() => verifyConsensusPinsAtBoot(fakeCoins), err => err === mismatch);
             assert.deepStrictEqual(calls, ['mainnet', 'testnet']);
         });
+
+        it('accepts the shipped coin files without skipping verification', function(){
+            assert.doesNotThrow(() => verifyConsensusPinsAtBoot(coins));
+            assert.deepStrictEqual(coins.verifyConsensusPin('mainnet'), { ok: true, skipped: false });
+        });
+
+        for(const tick of coins.ALLOWED_COINS){
+            it(`refuses a tampered ${tick} mainnet consensus subset`, function(){
+                const bundled = require(`../../src/coins/${tick}.js`);
+                const tampered = JSON.parse(JSON.stringify(bundled));
+                tampered.networks.mainnet.firstBlock += 1;
+                const bootCoins = proxyquire('../../src/coins', {
+                    [`./${tick}.js`]: tampered,
+                });
+                assert.throws(
+                    () => verifyConsensusPinsAtBoot(bootCoins),
+                    new RegExp(`CONSENSUS CONFIG PIN MISMATCH for ${tick}/mainnet`)
+                );
+            });
+        }
     });
 
     describe('byte-identity to canonical xchain-hub/src/coins', function(){
