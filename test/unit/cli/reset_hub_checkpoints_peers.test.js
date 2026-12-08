@@ -50,6 +50,7 @@ function harness(probe = null, options = {}) {
         }
         const target = database + '.' + table
         rebuilt.push(target)
+        if (target === options.failRebuild) throw new Error('rebuild refused')
         return { stdout: '' }
     })
     const statusChanged = sinon.stub().resolves()
@@ -201,6 +202,63 @@ describe('CLI reset hub-checkpoints: recovery failure safety', function () {
         }
         expect(state.rebuilt).to.deep.equal([])
         expect(state.statusChanged.calledOnce).to.equal(true)
+    })
+})
+
+describe('rebuild failure leaves the quorum down', function () {
+    const targetIds = [
+        'rail-xchain-hub-id', 'rail-xchain-hub-b-id', 'rail-xchain-hub-c-id',
+        'rail-dogecoin-regtest-xchain-indexer-id', 'rail-xchain-explorer-id'
+    ]
+
+    it('leaves every service stopped when the second hub database rebuild fails', async function () {
+        const state = harness(null, { failRebuild: 'Hub_B.state_checkpoints' })
+        let failure = null
+        let output = ''
+        const log = sinon.stub(console, 'log')
+        try { await resetHubCheckpoints(true, state.dependencies) } catch (err) { failure = err }
+        finally {
+            output = log.args.flat().join('\n')
+            log.restore()
+        }
+        expect(failure && failure.message).to.include('rebuild refused')
+        expect(failure.stoppedServices).to.have.members(targetIds.map(id => id.replace(/-id$/, '')))
+        expect(output).to.include('Target services already down: (none)')
+        expect(output).to.include('Start these by hand only after rerunning reset hub-checkpoints to completion')
+        expect(state.events.filter(event => event.startsWith('start:'))).to.deep.equal([])
+        expect(state.statusChanged.calledOnce).to.equal(true)
+    })
+
+    it('names every target for manual start when all targets were already down', async function () {
+        const states = Object.fromEntries(targetIds.map(id => [id, 'exited']))
+        const state = harness(null, { states, failRebuild: 'Hub_A.state_checkpoints' })
+        let failure = null
+        let output = ''
+        const log = sinon.stub(console, 'log')
+        try { await resetHubCheckpoints(true, state.dependencies) } catch (err) { failure = err }
+        finally {
+            output = log.args.flat().join('\n')
+            log.restore()
+        }
+        expect(failure.stoppedServices).to.deep.equal([])
+        expect(failure.manualStart).to.have.members(targetIds.map(id => id.replace(/-id$/, '')))
+        for (const id of targetIds) expect(output).to.include(id.replace(/-id$/, ''))
+        expect(state.events.filter(event => event.startsWith('start:'))).to.deep.equal([])
+        expect(state.statusChanged.calledOnce).to.equal(true)
+    })
+
+    it('starts every stopped hub before its mirrors after a successful rebuild', async function () {
+        const state = harness()
+        expect(await resetHubCheckpoints(true, state.dependencies)).to.equal(true)
+        const starts = state.events.filter(event => event.startsWith('start:'))
+        expect(starts).to.deep.equal(targetIds.map(id => 'start:' + id))
+    })
+
+    it('still restarts services stopped before a stop-phase failure', async function () {
+        const state = harness(null, { failStop: 'rail-xchain-hub-b-id' })
+        expect(await resetHubCheckpoints(true, state.dependencies)).to.equal(false)
+        expect(state.events).to.include('start:rail-xchain-hub-id')
+        expect(state.rebuilt).to.deep.equal([])
     })
 })
 
