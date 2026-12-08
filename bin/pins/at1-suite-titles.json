@@ -3476,6 +3476,21 @@
       "StatusService: getStatus() STALL and HALTED columns prints REORG_HALT when the decoder parse loop is parked",
       "StatusService: getStatus() STALL and HALTED columns prints STALL plus the reason word for an indexer deferring on a missing DOGE read, and the note names the variable"
     ],
+    "821511e27174b365": [
+      "CLI reset hub-checkpoints: absent federation peer table @regression refuses before any stop when a federation peer table is absent",
+      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression leaves capability_snapshots alone unless asked",
+      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression logs in with the resolved root password through MYSQL_PWD, never argv",
+      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression rebuilds capability_snapshots on every hub and indexer mirror with --with-capabilities",
+      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression refuses --with-capabilities on any other reset before it resets anything",
+      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression stops, rebuilds and restarts every federation peer with the CLI hub, never a drill snapshot",
+      "CLI reset hub-checkpoints: recovery failure safety reports a hub rollback failure and refreshes status after an abort",
+      "CLI reset hub-checkpoints: recovery failure safety reports mirror rollback failures instead of discarding them",
+      "CLI reset hub-checkpoints: recovery failure safety stops and restarts restarting and paused targets but leaves created targets down",
+      "rebuild failure leaves the quorum down leaves every service stopped when the second hub database rebuild fails",
+      "rebuild failure leaves the quorum down names every target for manual start when all targets were already down",
+      "rebuild failure leaves the quorum down starts every stopped hub before its mirrors after a successful rebuild",
+      "rebuild failure leaves the quorum down still restarts services stopped before a stop-phase failure"
+    ],
     "82171a751987af6e": [
       "nine-field FILE scan (pre-window gate) BATCH unwrapping a clean BATCH is clean",
       "nine-field FILE scan (pre-window gate) BATCH unwrapping finds a nine-field FILE inside a BATCH",
@@ -5827,17 +5842,6 @@
       "GitHubDownloader loadHashesFile(): invalid hash in object entry throws when top-level repo entry is not an object",
       "GitHubDownloader loadHashesFile(): invalid hash in object entry throws when version entry is neither string nor object"
     ],
-    "e7d61af9ff3a71e2": [
-      "CLI reset hub-checkpoints: absent federation peer table @regression refuses before any stop when a federation peer table is absent",
-      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression leaves capability_snapshots alone unless asked",
-      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression logs in with the resolved root password through MYSQL_PWD, never argv",
-      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression rebuilds capability_snapshots on every hub and indexer mirror with --with-capabilities",
-      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression refuses --with-capabilities on any other reset before it resets anything",
-      "CLI reset hub-checkpoints: federation peers and --with-capabilities @regression stops, rebuilds and restarts every federation peer with the CLI hub, never a drill snapshot",
-      "CLI reset hub-checkpoints: recovery failure safety reports a hub rollback failure and refreshes status after an abort",
-      "CLI reset hub-checkpoints: recovery failure safety reports mirror rollback failures instead of discarding them",
-      "CLI reset hub-checkpoints: recovery failure safety stops and restarts restarting and paused targets but leaves created targets down"
-    ],
     "e861365323b90c96": [
       "hub env passthrough contract attestation timing overrides does not refuse dropping a stale override off regtest",
       "hub env passthrough contract attestation timing overrides flags a regtest recreate from a clean shell that drops either override",
@@ -6522,7 +6526,7 @@
   "scripts": {
     "test": {
       "fileCount": 458,
-      "titleCount": 4232,
+      "titleCount": 4236,
       "files": {
         "test/unit/00_config_directory_isolation.test.js": "f13ced249dae415e",
         "test/unit/autoheal_service.test.js": "eae1a818e5f6a1fe",
@@ -6599,7 +6603,7 @@
         "test/unit/cli/lifecycle_zero_match_exit.test.js": "f92925d649726f1c",
         "test/unit/cli/reset_db_container.test.js": "f5b4963adf34f9f8",
         "test/unit/cli/reset_hub_checkpoints.test.js": "bb66f2a82543e0d7",
-        "test/unit/cli/reset_hub_checkpoints_peers.test.js": "e7d61af9ff3a71e2",
+        "test/unit/cli/reset_hub_checkpoints_peers.test.js": "821511e27174b365",
         "test/unit/cli/scoped_explorer_policy.test.js": "ca27c2fed987b289",
         "test/unit/cli/validator_send_lock.test.js": "4229d76191f1dae4",
         "test/unit/cli_error_handling.test.js": "777d43ec2ab19313",
@@ -6986,7 +6990,7 @@
     },
     "test:all": {
       "fileCount": 571,
-      "titleCount": 5049,
+      "titleCount": 5053,
       "files": {
         "test/chaos/config_resilience_chaos.test.js": "e187ad3068ae0375",
         "test/chaos/config_resilience_chaos.test/argument_parsing_resilience_chaos.test.js": "24bd240f4198a15b",
@@ -7176,7 +7180,7 @@
         "test/unit/cli/lifecycle_zero_match_exit.test.js": "f92925d649726f1c",
         "test/unit/cli/reset_db_container.test.js": "f5b4963adf34f9f8",
         "test/unit/cli/reset_hub_checkpoints.test.js": "bb66f2a82543e0d7",
-        "test/unit/cli/reset_hub_checkpoints_peers.test.js": "e7d61af9ff3a71e2",
+        "test/unit/cli/reset_hub_checkpoints_peers.test.js": "821511e27174b365",
         "test/unit/cli/scoped_explorer_policy.test.js": "ca27c2fed987b289",
         "test/unit/cli/validator_send_lock.test.js": "4229d76191f1dae4",
         "test/unit/cli_error_handling.test.js": "777d43ec2ab19313",
