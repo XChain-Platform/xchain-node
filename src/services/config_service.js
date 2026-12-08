@@ -64,7 +64,7 @@ const {
 } = paths
 const {
     getDockerContainerImageNamePrefix, getDockerContainerImageName,
-    getUtxoTrackerVolumeName, getDockerNetwork, getModuleDatabaseName,
+    getUtxoTrackerVolumeName, getHubDataVolumeName, getDockerNetwork, getModuleDatabaseName,
     applyPrefixedModuleDbUsers
 } = naming
 
@@ -190,6 +190,7 @@ module.exports = {
     getDockerContainerImageNamePrefix,
     getDockerContainerImageName,
     getUtxoTrackerVolumeName,
+    getHubDataVolumeName,
     getDockerNetwork,
     getModuleDatabaseName,
     validatePort,
