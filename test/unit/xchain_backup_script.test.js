@@ -15,6 +15,9 @@ const DOCKER_STUB = `#!/usr/bin/env bash
 if [ "$1" = "inspect" ]; then echo true; exit 0; fi
 if [ "$1" = "exec" ]; then
   cmd="$5"
+  if [[ "$cmd" = *MYSQL_ROOT_PASSWORD* ]] && [[ "$cmd" != *mariadb* ]]; then
+    case "$FAKE_MODE" in resolver|resolverfail|resolverdenied) exit 1 ;; *) exit 0 ;; esac
+  fi
   if [[ "$cmd" = *mariadb-dump* ]]; then
     printf 'docker-dump-script=%s\ndocker-dump-name=%s\n' "$cmd" "$7" >> "$CALL_LOG"
     if [ "$FAKE_MODE" = "dumpfail" ] && [ "$7" = "XChain_B" ]; then echo '-- partial'; exit 2; fi
@@ -29,6 +32,29 @@ if [ "$1" = "exec" ]; then
   esac
 fi
 exit 1
+`
+
+const XCHAIN_NODE_STUB = `#!/usr/bin/env bash
+printf 'xchain-argv:' >> "$CALL_LOG"
+printf '<%s>' "$@" >> "$CALL_LOG"
+printf '\n' >> "$CALL_LOG"
+if [ "$1" != "db-root-run" ]; then exit 64; fi
+if [ "$2" = "query" ]; then
+  input="$(cat)"
+  printf 'xchain-stdin:%s\n' "$input" >> "$CALL_LOG"
+  if [ "$FAKE_MODE" = "resolverdenied" ]; then exit 2; fi
+  printf 'XChain_A\nXChain_B\n'
+  exit 0
+fi
+if [ "$2" = "dump" ]; then
+  if [ "$FAKE_MODE" = "resolverfail" ] && [ "$3" = "XChain_B" ]; then
+    echo '-- partial'
+    exit 2
+  fi
+  printf '%s\n' '-- dump' '-- Dump completed'
+  exit 0
+fi
+exit 64
 `
 
 const RSYNC_STUB = `#!/usr/bin/env bash
@@ -46,6 +72,7 @@ function setup() {
   const bin = path.join(dir, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(path.join(bin, 'docker'), DOCKER_STUB, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'xchain-node'), XCHAIN_NODE_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'rsync'), RSYNC_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'ssh'), SSH_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
@@ -84,6 +111,34 @@ function run(mode) {
   return { r, files, calls, allFiles }
 }
 
+function registerResolverTests() {
+  it('uses the shared root resolver when the container has no root password env', function () {
+    const { r, files, calls } = run('resolver')
+    expect(r.status).to.equal(0)
+    expect(r.stdout).to.contain('db mode: container (resolver)')
+    expect(files.filter(f => f.endsWith('.sql.gz'))).to.have.length(2)
+    expect(calls).to.include('xchain-argv:<db-root-run><dump><XChain_A>')
+    expect(calls).to.include('xchain-argv:<db-root-run><dump><XChain_B>')
+    expect(calls).to.include("xchain-stdin:SHOW DATABASES LIKE 'XChain\\_%'")
+    expect(calls.match(/^xchain-argv:.*$/gm).join('\n')).to.not.include('SHOW DATABASES')
+  })
+
+  it('fails closed without a partial when the shared root resolver dump fails', function () {
+    const { r, files, calls } = run('resolverfail')
+    expect(r.status).to.not.equal(0)
+    expect(files.some(f => /^XChain_B\..*\.sql\.gz$/.test(f))).to.equal(false)
+    expect(files.some(f => f.endsWith('.partial'))).to.equal(false)
+    expect(calls).to.not.match(/^(?:rsync|ssh):/m)
+  })
+
+  it('keeps the backup FAILED diagnostic when the resolver cannot list databases', function () {
+    const { r, files } = run('resolverdenied')
+    expect(r.status).to.not.equal(0)
+    expect(r.stderr).to.include('backup FAILED: could not list XChain_* databases')
+    expect(files).to.have.length(0)
+  })
+}
+
 describe('xchain-backup.sh fail-closed', function () {
   it('exits non-zero and names the listing failure when root cannot log in', function () {
     const { r, files } = run('denied')
@@ -99,7 +154,10 @@ describe('xchain-backup.sh fail-closed', function () {
     expect(files.filter(f => f.endsWith('.sql.gz'))).to.have.length(2)
     expect(r.stdout).to.contain('backup complete: 2 db(s)')
     expect(calls).to.include('--exclude=*.partial')
+    expect(calls).to.not.include('xchain-argv:')
   })
+
+  registerResolverTests()
 
   it('passes each safe database name as one shell argument instead of script text', function () {
     const { calls } = run('ok')
