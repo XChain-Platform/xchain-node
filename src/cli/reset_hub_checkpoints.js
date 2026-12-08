@@ -220,6 +220,31 @@ async function refreshStatus(deps) {
     }
 }
 
+function containerNames(containers) {
+    return containers.map(dockerName)
+}
+
+async function leaveTargetsDown(err, stopped, targets, deps) {
+    const stoppedServices = containerNames(stopped)
+    const manualStart = containerNames(targets)
+    const stoppedNames = new Set(stoppedServices)
+    const alreadyDown = manualStart.filter(name => !stoppedNames.has(name))
+    const detail = (err && err.message) || String(err)
+    const message = [
+        `Reset hub-checkpoints rebuild failed: ${detail}`,
+        `  Services stopped by this run: ${stoppedServices.join(', ') || '(none)'}`,
+        `  Target services already down: ${alreadyDown.join(', ') || '(none)'}`,
+        'Start these by hand only after rerunning reset hub-checkpoints to completion'
+    ].join('\n')
+    const failure = err instanceof Error ? err : new Error(detail)
+    failure.message = message
+    failure.stoppedServices = stoppedServices
+    failure.manualStart = manualStart
+    console.log(message)
+    await refreshStatus(deps)
+    throw failure
+}
+
 async function abortBeforeAnyWipe(kind, err, stopped, deps) {
     const failures = []
     await startContainers(stopped, failures, deps)
@@ -281,11 +306,14 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
     } catch (err) {
         return abortBeforeAnyWipe('a checkpoint mirror', err, mirrors.concat(hubs), deps)
     }
-    let failure = null
-    try { await rebuildCheckpointTables(stacks, tables, deps) } catch (err) { failure = err }
+    const targets = stackHubs(stacks).concat(stacks.flatMap(stack => stack.mirrors))
+    try {
+        await rebuildCheckpointTables(stacks, tables, deps)
+    } catch (err) {
+        return leaveTargetsDown(err, hubs.concat(mirrors), targets, deps)
+    }
     await startContainers(hubs.concat(mirrors), restartFailures, deps)
     await deps.statusChanged()
-    if (failure) throw failure
     if (restartFailures.length) throw new Error('Services failed to restart: ' + restartFailures.join(', '))
     return true
 }
