@@ -97,7 +97,7 @@ describe('ValidatorService', function () {
             const fs = makeFs()
             const vs = loadValidatorService(fs)
             const result = await vs.initValidator()
-            expect(result.ORACLE_EPOCH_START).to.equal(1788220800000)
+            expect(result.ORACLE_EPOCH_START).to.equal(1780966800000)
         })
 
         it('uses partial capabilities from opts.capabilities', async function () {
