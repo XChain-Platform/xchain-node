@@ -95,6 +95,4 @@ function installMovedPortClaim(claimService, deps = {}) {
     return claimService.claimFreeHostPorts
 }
 
-installMovedPortClaim(hostPortClaim)
-
 module.exports = { createMovedPortClaim, installMovedPortClaim }
