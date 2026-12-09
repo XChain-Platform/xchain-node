@@ -68,6 +68,9 @@ const ACCOUNT_CONSUMERS = [
 // Env keys by which a container declares the SHARED hub account it authenticates with.
 const HUB_USER_ENV_KEY = 'HUB_DB_USER'
 const HUB_PASS_ENV_KEY = 'HUB_DB_PASS'
+// Every spelling by which a holder of the account carries its password: a service hub
+// built from the redaction-safe sidecar names carries the secret spellings only.
+const HUB_PASS_ENV_KEYS = [HUB_PASS_ENV_KEY, 'HUB_DB_SECRET', 'HUB_DB_SECRET_SHARED']
 
 /**
  * Compare the passwords a provision is about to write against the passwords the
@@ -152,11 +155,11 @@ function findHubDbCredentialDrift(intended, containers) {
         // Keys on the ACCOUNT, not the module: the indexer points HUB_DB_USER at its
         // own account, so a module-keyed row false-alarms on it (uuid:a48aab2c).
         if (env[HUB_USER_ENV_KEY] !== user) continue
-        const live = env[HUB_PASS_ENV_KEY]
         // Absent on either side is no claim, the same rule findDbCredentialDrift uses.
-        if (live === undefined || live === null || live === '') continue
-        if (live !== pass) {
-            drift.push({ container: container.name, envKey: HUB_PASS_ENV_KEY, account: user })
+        for (const envKey of HUB_PASS_ENV_KEYS) {
+            const live = env[envKey]
+            if (live === undefined || live === null || live === '') continue
+            if (live !== pass) drift.push({ container: container.name, envKey, account: user })
         }
     }
     return drift
@@ -170,16 +173,17 @@ function findHubDbCredentialDrift(intended, containers) {
  * @returns {string}
  */
 function formatHubDbCredentialDriftError(drift) {
+    const holders = [...new Set(drift.map(d => d.container))]
     const lines = drift.map(d =>
         `  - ${d.container} carries a ${d.envKey} that differs from this install's config ` +
         `(shared '${d.account}' account)`
     )
     return (
-        `Refusing to rotate the shared hub MariaDB account: a running container was built from a ` +
-        `DIFFERENT config store and would be locked out (ER_ACCESS_DENIED) the moment the password ` +
-        `is written.\n` +
+        `Refusing to rotate the shared hub MariaDB account: ${holders.length} running container(s) ` +
+        `hold it with a different password and are not in the rotation set (${holders.join(', ')}); ` +
+        `each would be locked out (ER_ACCESS_DENIED) the moment the password is written.\n` +
         lines.join('\n') + '\n' +
-        `Nothing has been changed. Point both installs at one config/hub.local, then run ` +
+        `Nothing has been changed. Point both installs at one config/hub.local (or stop the other holder, or give it the new value), then run ` +
         `\`xchain-node recreate ${HUB_MODULE_NAME}\` from the install that owns the stack. ` +
         `Set ${DRIFT_OVERRIDE_ENV}=1 to rotate anyway.`
     )
