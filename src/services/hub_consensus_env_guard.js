@@ -31,15 +31,16 @@
  * pinOffRegtest honors them ONLY when HUB_NETWORK is regtest, and pins them to
  * the constants.js values (with a "set but IGNORED" warning) on mainnet,
  * testnet and standalone alike. The round-cadence pair (ORACLE_ROUND_INTERVAL,
- * ORACLE_SUBMISSION_WINDOW), checkpoint controls (CHECKPOINT_INTERVAL_BLOCKS,
- * ANCHOR_CHECKPOINT_EVERY_N, ANCHOR_ELECTION_TOLERANCE_BLOCKS, CHECKPOINT_CONFIRMATIONS), the attestation timing seams
+ * ORACLE_SUBMISSION_WINDOW), checkpoint cadence controls (CHECKPOINT_INTERVAL_BLOCKS,
+ * ANCHOR_CHECKPOINT_EVERY_N, ANCHOR_ELECTION_TOLERANCE_BLOCKS), the attestation timing seams
  * (ATTEST_RESPONSE_FORWARD_S_OVERRIDE, ATTEST_BATCH_WINDOW_S_OVERRIDE), the
  * unverified-pair co-sign hatch (ORACLE_ALLOW_UNVERIFIED_PAIRS), the
  * snapshot seams (XDEX_SEED_LOCAL_VALIDATOR, XDEX_SNAPSHOT_BLOCK),
  * XCHAIN_CONFIRMATIONS_*, and the XC_*_ACTIVATION and XC_*_TIME gate arms
  * follow the same rule: the hub reads them from the environment on regtest.
- * Confirmation depths below the defaults are ignored on mainnet/testnet, but raised values
- * are guarded there. Standalone has no validator peers, so its values remain unguarded.
+ * Confirmation depths below the defaults are ignored on mainnet/testnet, but raised
+ * XCHAIN_CONFIRMATIONS_* and CHECKPOINT_CONFIRMATIONS values are guarded there.
+ * Standalone has no validator peers, so its values remain unguarded.
  *
  * Listing them unconditionally would be worse than leaving them out: this guard
  * counts a DROP as drift, so a mainnet hub whose container still carries a
@@ -56,10 +57,9 @@
  ********************************************************************/
 
 const { HUB_MODULE_NAME, HUB_CONSENSUS_DRIFT_ENV } = require('../config')
-const { DEFAULT_CONFIRMATIONS } = require('../coins')
-const { SHARED_REGTEST_GATE_ARMS, HUB_ONLY_REGTEST_GATE_ARMS } = require('../config/regtest_gate_arms')
 const { getDockerContainerImageName } = require('./config_service')
 const { readContainerEnv } = require('./db_credential_drift')
+const { CONSENSUS_ENV_GROUPS } = require('./hub_consensus_env_guard/consensus_env_groups')
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
 // Escape hatch, shaped like DbCredentialDrift's, for an operator deliberately
@@ -67,99 +67,6 @@ const logger = getLogger();
 const DRIFT_OVERRIDE_ENV = 'XCHAIN_NODE_ALLOW_HUB_CONSENSUS_ENV_DRIFT'
 // Tags the refusal, distinguishing it from an unrelated docker failure.
 const DRIFT_ERROR_CODE = 'HUB_CONSENSUS_ENV_DRIFT'
-// Grouped for the warning/error text; CONSENSUS_ENV_KEYS (below) is the flat
-// list every comparison actually walks.
-const CONSENSUS_ENV_GROUPS = [
-    {
-        keys: ['HUB_NETWORK'],
-        why: 'names the deployment network for consensus activation gating (STAKE_WEIGHTED_QUORUM); ' +
-            'the hub itself refuses to boot without it in VALIDATOR mode, but silently runs network-unaware in standalone mode'
-    },
-    {
-        keys: ['ORACLE_MIN_SUBMISSIONS'],
-        why: 'oracle price-round finalization threshold (hub default 2); a single-source venue that ' +
-            'loses its ORACLE_MIN_SUBMISSIONS=1 override reverts to the default and NO ROUND EVER FINALIZES again'
-    },
-    {
-        keys: ['ORACLE_ROUND_INTERVAL', 'ORACLE_SUBMISSION_WINDOW'],
-        // Honored only on regtest (oracle/round_cadence.js warns and ignores the
-        // env value everywhere else), so guarded only on regtest.
-        honoredOn: ['regtest'],
-        why: 'oracle round cadence, CONSENSUS-UNIFORM across a federation and honored on regtest only; a ' +
-            'regtest hub that loses its override reverts to the mainnet-length default while its venue ' +
-            'peers may still run the shorter one'
-    },
-    {
-        keys: ['ORACLE_ALLOW_UNVERIFIED_PAIRS'],
-        // The hub reads this escape hatch on regtest only and fails closed elsewhere.
-        honoredOn: ['regtest'],
-        why: 'regtest single-fetcher co-sign escape hatch; a hub that loses it resumes withholding co-sign ' +
-            'on pairs it cannot verify, so rounds containing a brand-new pair stop finalizing'
-    },
-    { keys: ['XCHAIN_CONFIRMATIONS_BTC', 'XCHAIN_CONFIRMATIONS_LTC', 'XCHAIN_CONFIRMATIONS_DOGE'],
-        honoredOn: ['regtest'],
-        honoredWhenRaisedOn: ['mainnet', 'testnet'],
-        why: 'per-coin confirmation depth followers enforce; losing a regtest override reverts to deeper ' +
-            'defaults, while losing a live-network raise returns this validator to a shallower default'
-    },
-    {
-        keys: ['CHECKPOINT_INTERVAL_BLOCKS', 'ANCHOR_CHECKPOINT_EVERY_N', 'ANCHOR_ELECTION_TOLERANCE_BLOCKS', 'CHECKPOINT_CONFIRMATIONS'],
-        honoredOn: ['regtest'],
-        why: 'state-checkpoint cadence, election tolerance and co-sign confirmation depth, honored on regtest only; ' +
-            'losing an override makes the hub decline venue peers as off-cadence, not elected/unlocked or shallow'
-    },
-    {
-        keys: [...SHARED_REGTEST_GATE_ARMS, ...HUB_ONLY_REGTEST_GATE_ARMS],
-        // The hub reads each arm from the environment on regtest only; every
-        // other network takes the literal activation height.
-        honoredOn: ['regtest'],
-        why: 'regtest consensus activation and time gate arms, honored on regtest only; a regtest hub that loses one is ' +
-            'silently de-armed and applies different consensus rules than the hub it replaced, which an ' +
-            'armed indexer on the same venue reports as a rules MISMATCH'
-    },
-    {
-        keys: ['ATTEST_RESPONSE_FORWARD_S_OVERRIDE', 'ATTEST_BATCH_WINDOW_S_OVERRIDE'],
-        // The hub reads both from the environment on regtest only and pins the
-        // frozen 120s margin and 3600s window everywhere else.
-        honoredOn: ['regtest'],
-        why: 'attestation response forward margin and batch window, frozen protocol constants every ' +
-            'follower recomputes to bound a leader proposal, honored on regtest only; a regtest hub that ' +
-            'loses its override reverts to the protocol value and its peers refuse its attestation rounds ' +
-            'and batches, so the venue stops finalizing attestations'
-    },
-    {
-        keys: ['XDEX_SEED_LOCAL_VALIDATOR', 'XDEX_SNAPSHOT_BLOCK'],
-        // The hub gates both on a strict regtest network and fails closed elsewhere.
-        honoredOn: ['regtest'],
-        why: 'the regtest snapshot seams, honored on regtest only: XDEX_SNAPSHOT_BLOCK fixes the snapshot-block ' +
-            'anchor that feeds the signed checkpoint and XDEX_SEED_LOCAL_VALIDATOR seeds this hub\'s own ' +
-            'validator so a venue with no BTC can finalize at all; a regtest hub that loses either stops ' +
-            'matching the venue it was deployed into and may never finalize again'
-    },
-    {
-        keys: [
-            'XCHAIN_PRICE_INDEXER_DB_HOST', 'XCHAIN_PRICE_INDEXER_DB_PORT', 'XCHAIN_PRICE_INDEXER_DB_NAME',
-            'XCHAIN_PRICE_INDEXER_DB_USER', 'XCHAIN_PRICE_INDEXER_DB_PASS', 'XCHAIN_PRICE_INDEXER_DB_COIN'
-        ],
-        why: 'feeds the derived XCHAIN/USD price; unset is a supported "abstain from the pair" state for a ' +
-            'hub that never had it, but a hub that WAS deriving the pair losing this source changes what it submits'
-    },
-    {
-        keys: [
-            'XCHAIN_PRICE_WINDOW_BLOCKS', 'XCHAIN_PRICE_CONFIRMATION_BUFFER',
-            'XCHAIN_PRICE_BOOTSTRAP_SATS', 'XCHAIN_PRICE_MIN_BTC_VOLUME'
-        ],
-        // Honored only on regtest, so guarded only on regtest. See NETWORK-GATED
-        // KEYS in the header: on any other network the hub pins these to the
-        // constants.js values and warns, which makes a drop unable to change
-        // anything and a refusal over one pure obstruction.
-        honoredOn: ['regtest'],
-        why: 'the CONSENSUS-UNIFORM XCHAIN/BTC derivation parameters, honored on regtest only; on a regtest ' +
-            'venue losing one silently retunes the window, buffer, bootstrap price or supersession threshold ' +
-            'this hub derives the pair with, which is what an e2e drill is measuring'
-    }
-]
-
 const CONSENSUS_ENV_KEYS = CONSENSUS_ENV_GROUPS.flatMap(g => g.keys)
 // The key whose value decides which of the network-gated groups apply. Guarded
 // in its own right (the first group), so a deploy that would drop it is refused
@@ -205,9 +112,9 @@ function isConsensusEnvKeyHonoredOn(key, network, value) {
     const normalizedNetwork = String(network || '').toLowerCase()
     if (group.honoredOn.includes(normalizedNetwork)) return true
     if (!group.honoredWhenRaisedOn || !group.honoredWhenRaisedOn.includes(normalizedNetwork)) return false
-    const tick = String(key).replace('XCHAIN_CONFIRMATIONS_', '')
     const parsed = parseInt(String(value), 10)
-    return Number.isFinite(parsed) && parsed > DEFAULT_CONFIRMATIONS[tick]
+    const floor = group.raisedFloor && group.raisedFloor(key)
+    return Number.isFinite(parsed) && Number.isFinite(floor) && parsed > floor
 }
 /**
  * The consensus-shaped keys in force on `network`: the flat list minus every

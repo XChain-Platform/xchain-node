@@ -260,11 +260,12 @@ function registerCheckpointCadenceContract() {
                 .to.deep.equal([...CHECKPOINT_KEYS, 'HUB_NETWORK'].sort())
         })
 
-        it('ignores stale values off regtest and reports regtest defaults', () => {
+        it('ignores cadence values off regtest but guards a raised checkpoint depth', () => {
             for (const network of ['mainnet', 'testnet', '']) {
                 const live = { CHECKPOINT_INTERVAL_BLOCKS: '2', ANCHOR_CHECKPOINT_EVERY_N: '3', ANCHOR_ELECTION_TOLERANCE_BLOCKS: '2', CHECKPOINT_CONFIRMATIONS: '12' }
                 if (network) live.HUB_NETWORK = network
-                expect(findHubConsensusEnvDrift(network ? { HUB_NETWORK: network } : {}, live)).to.deep.equal([])
+                const expected = network ? [{ key: 'CHECKPOINT_CONFIRMATIONS' }] : []
+                expect(findHubConsensusEnvDrift(network ? { HUB_NETWORK: network } : {}, live)).to.deep.equal(expected)
             }
             expect(describeConsensusEnvSupply({ HUB_NETWORK: 'regtest' }).defaulted)
                 .to.include.members(CHECKPOINT_KEYS)
