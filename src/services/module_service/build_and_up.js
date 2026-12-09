@@ -268,7 +268,14 @@ async function removeExistingContainer(context) {
 // cannot skip a grant. Other modules keep the immediate composition update.
 async function recordContainer(context, containerId) {
     const { onlyExecution, module, coin, network, memoryLimitMb } = context
-    if (onlyExecution) return containerId
+    if (onlyExecution) {
+        // Created stopped: join the sibling coin networks, then start the suite.
+        if (module === XChainService.XCHAIN_E2E_TEST) {
+            await attachCrossChainNetworks(module, coin, network, containerId)
+            await execFileAsync('docker', ['start', containerId], { cwd: context.dir, env: context.dockerEnv })
+        }
+        return containerId
+    }
     await verifyContainerMemoryLimit(containerId, module, coin, network, memoryLimitMb)
     if (!await db.setModuleContainer(module, coin, network, containerId)) {
         throw "There was a problem trying to store the container's id"
@@ -292,7 +299,7 @@ async function handleContainerResult(context, error, stdout, stderr) {
 async function createContainer(context, resolve, reject) {
     try {
         await removeExistingContainer(context)
-        const runArgs = buildContainerRunArgs(context, { stopTimeoutArgs, buildHealthcheckArgs, getDockerNetwork })
+        const runArgs = buildContainerRunArgs(context, { stopTimeoutArgs, buildHealthcheckArgs, getDockerNetwork, XChainService })
         const { module, coin, network, dir, dockerEnv } = context
         logger.info("Creating container of module " + module + (coin && network ? " in " + coin + " " + network : ""))
         execFile('docker', runArgs, { cwd: dir, env: dockerEnv }, (error, stdout, stderr) => {
@@ -388,4 +395,4 @@ async function buildAndUp(module, coin, network, overwriteContainerId = null, on
         ...dockerOptions, ...memoryOptions, ...sourceMetadata, ...containerEnvironment
     })
 }
-module.exports = { configureDependencies, buildAndUp, validatePortArgs }
+module.exports = { configureDependencies, buildAndUp, validatePortArgs, recordContainer }

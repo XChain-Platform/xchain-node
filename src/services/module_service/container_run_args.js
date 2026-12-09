@@ -14,6 +14,14 @@
  * XChain Node - Module container run arguments
  ********************************************************************/
 
+// The e2e suite container is created stopped (`docker create`) so it can join
+// its sibling coin networks before the suite process starts; `docker run` takes
+// one `--network` only, and the suite reaches the sibling miner seconds in.
+function createVerbArgs(context, XChainService) {
+    const stoppedFirst = context.onlyExecution && context.module === XChainService.XCHAIN_E2E_TEST
+    return stoppedFirst ? ['create'] : ['run', '-d']
+}
+
 // One-shot execution containers (e.g. the e2e-test runner) must NOT get a
 // restart policy: after their command exits, `unless-stopped` would restart
 // them, re-running the suite and leaving the container "restarting" so the
@@ -27,7 +35,7 @@
 // cannot fill the host disk, and keep at least 48 h of history readable.
 // 50m x 4 = 200 MB, enough for 48 h at the measured peak with headroom.
 function buildContainerRunArgs(context, dependencies) {
-    const { stopTimeoutArgs, buildHealthcheckArgs, getDockerNetwork } = dependencies
+    const { stopTimeoutArgs, buildHealthcheckArgs, getDockerNetwork, XChainService } = dependencies
     const { onlyExecution, module, environmentVariables, containerPrefix, volumeArgs,
         ulimitArgs, memoryArgs, coin, network, envArgs, portArgs, dockerCmdArgs } = context
     const restartArgs = onlyExecution ? [] : ['--restart', 'unless-stopped']
@@ -35,7 +43,7 @@ function buildContainerRunArgs(context, dependencies) {
     const healthcheckArgs = onlyExecution ? [] : buildHealthcheckArgs(module, environmentVariables)
     const logOptArgs = onlyExecution ? [] : ['--log-opt', 'max-size=50m', '--log-opt', 'max-file=4']
     return [
-        'run', '-d', '--init', ...restartArgs, ...stopBudgetArgs, '--name', containerPrefix, '--hostname', containerPrefix,
+        ...createVerbArgs(context, XChainService), '--init', ...restartArgs, ...stopBudgetArgs, '--name', containerPrefix, '--hostname', containerPrefix,
         ...logOptArgs, ...volumeArgs, ...ulimitArgs, ...memoryArgs, ...healthcheckArgs,
         '--network', getDockerNetwork(coin, network), ...envArgs, ...portArgs,
         '-t', containerPrefix, ...(dockerCmdArgs ?? [])
