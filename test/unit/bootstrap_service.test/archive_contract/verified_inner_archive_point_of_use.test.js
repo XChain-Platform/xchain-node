@@ -19,18 +19,32 @@ const sinon = require('sinon')
 const { expect } = require('chai')
 const proxyquire = require('proxyquire').noCallThru()
 
-const realConfig = require('../../../src/config')
+const realConfig = require('../../../../src/config')
 const { XChainService } = realConfig
-const rehearsal = require('../../../src/cli/commands/bootstrap_restore_rehearsal')
-const workspace = require('../../../src/services/bootstrap_service/workspace')
-const { configuredDatabaseName } = require('../../../src/utils/module_database_name')
-const { dockerMariadbArgs, mariadbEnv } = require('../../../src/utils/docker_mariadb')
+const rehearsal = require('../../../../src/cli/commands/bootstrap_restore_rehearsal')
+const workspace = require('../../../../src/services/bootstrap_service/workspace')
+const { configuredDatabaseName } = require('../../../../src/utils/module_database_name')
+const { dockerMariadbArgs, mariadbEnv } = require('../../../../src/utils/docker_mariadb')
 
-const realExecFileAsync = promisify(childProcess.execFile)
 const COIN = 'bitcoin'
 const NETWORK = 'mainnet'
 const VERIFIED_PAYLOAD = 'verified payload bytes'
 const FORGED_PAYLOAD = 'forged replacement bytes'
+let root, bootstrapDir, tmpDir, keys, savedPublicKey, record, stubs
+
+function realExecFileAsync(file, args, options) {
+    return new Promise((resolve, reject) => {
+        childProcess.execFile(file, args, options, (err, stdout, stderr) => {
+            if (err) {
+                err.stdout = stdout
+                err.stderr = stderr
+                reject(err)
+                return
+            }
+            resolve({ stdout, stderr })
+        })
+    })
+}
 
 function writeKeys(dir) {
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
@@ -122,97 +136,95 @@ function expectPrivateExtraction(record, workDir) {
     expect(fs.existsSync(stagingDir), 'staging directory removed after use').to.equal(false)
 }
 
-describe('verified inner archive at the point of use', function () {
-    let root, bootstrapDir, tmpDir, keys, savedPublicKey, record, stubs
-
-    function loadService() {
-        const config = { ...realConfig, tmpDir, EXTERNAL_DB: false }
-        return proxyquire('../../../src/services/bootstrap_service', {
-            'child_process': makeChildProcess(record),
-            '../config': config,
-            '../state': { db: stubs.db },
-            './config_service': stubs.configService,
-            './docker_service': stubs.dockerService,
-            './database_service': stubs.databaseService
-        })
-    }
-
-    beforeEach(function () {
-        root = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-inner-point-of-use-'))
-        bootstrapDir = path.join(root, 'bootstrap')
-        tmpDir = path.join(root, 'tmp')
-        fs.mkdirSync(bootstrapDir)
-        fs.mkdirSync(tmpDir)
-        keys = writeKeys(root)
-        savedPublicKey = process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY
-        process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY = keys.publicPath
-        record = { calls: [], extracts: [], spawns: [], swapped: null }
-        stubs = {
-            db: {
-                getModuleContainer: sinon.stub().resolves('tracker-cid'),
-                getModuleContainerStrict: sinon.stub().resolves('indexer-cid'),
-                isReady: sinon.stub().returns(true)
-            },
-            configService: {
-                getDefaultConfig: sinon.stub().resolves({
-                    UTXO_TRACKER_BOOTSTRAP_VOLUME: bootstrapDir,
-                    DECODER_BOOTSTRAP_VOLUME: bootstrapDir,
-                    INDEXER_BOOTSTRAP_VOLUME: bootstrapDir
-                }),
-                getModuleDatabaseName: sinon.stub().returns('xchain_btc_mainnet_indexer'),
-                getUtxoTrackerVolumeName: sinon.stub().returns('xchain-utxo-tracker-bitcoin-mainnet-data')
-            },
-            dockerService: {
-                stopContainer: sinon.stub().resolves(),
-                startContainer: sinon.stub().resolves(),
-                getContainerStopSettings: sinon.stub().resolves(null)
-            },
-            databaseService: {
-                getDatabaseContainerId: sinon.stub().resolves('db-cid'),
-                ensureDatabasePool: sinon.stub().resolves(),
-                askMariadbRootPassword: sinon.stub().resolves('root-password')
-            }
-        }
+function loadService() {
+    const config = { ...realConfig, tmpDir, EXTERNAL_DB: false }
+    return proxyquire('../../../../src/services/bootstrap_service', {
+        'child_process': makeChildProcess(record),
+        '../config': config,
+        '../state': { db: stubs.db },
+        './config_service': stubs.configService,
+        './docker_service': stubs.dockerService,
+        './database_service': stubs.databaseService
     })
+}
 
-    afterEach(function () {
-        if (savedPublicKey === undefined) delete process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY
-        else process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY = savedPublicKey
-        fs.rmSync(root, { recursive: true, force: true })
-        sinon.restore()
-    })
-
-    function workDirFor(coin, network, module) {
-        const workDir = workspace.getWorkDir(coin, network, module)
-        expect(workDir.startsWith(tmpDir + path.sep)).to.equal(true)
-        return workDir
-    }
-
-    async function prepareArchive(service, innerName, checksumName) {
-        const archivePath = await writeOuterArchive(root, bootstrapDir, innerName, checksumName)
-        await service.signBootstrapArchive(archivePath, keys.privatePath)
-        return path.basename(archivePath)
-    }
-
-    function rehearsalDeps(service) {
-        return {
-            fs, path, zlib, pipeline,
-            spawn: makeChildProcess(record).spawn,
-            config: { ...realConfig, EXTERNAL_DB: false },
-            bootstrap: service,
-            assertArchiveIdentity: service.assertArchiveIdentity,
-            getWorkDir: workspace.getWorkDir,
-            database: stubs.databaseService,
-            getDefaultConfig: stubs.configService.getDefaultConfig,
-            getModuleDatabaseName: stubs.configService.getModuleDatabaseName,
-            configuredDatabaseName, dockerMariadbArgs, mariadbEnv,
-            execFileAsync: async (file, args) => ({
-                stdout: args.includes('mariadb-show') ? '| Rows |\n| 3 |\n' : '', stderr: ''
+function setUpFixture() {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-inner-point-of-use-'))
+    bootstrapDir = path.join(root, 'bootstrap')
+    tmpDir = path.join(root, 'tmp')
+    fs.mkdirSync(bootstrapDir)
+    fs.mkdirSync(tmpDir)
+    keys = writeKeys(root)
+    savedPublicKey = process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY
+    process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY = keys.publicPath
+    record = { calls: [], extracts: [], spawns: [], swapped: null }
+    stubs = {
+        db: {
+            getModuleContainer: sinon.stub().resolves('tracker-cid'),
+            getModuleContainerStrict: sinon.stub().resolves('indexer-cid'),
+            isReady: sinon.stub().returns(true)
+        },
+        configService: {
+            getDefaultConfig: sinon.stub().resolves({
+                UTXO_TRACKER_BOOTSTRAP_VOLUME: bootstrapDir,
+                DECODER_BOOTSTRAP_VOLUME: bootstrapDir,
+                INDEXER_BOOTSTRAP_VOLUME: bootstrapDir
             }),
-            logger: { info() {}, warn() {}, error() {} }
+            getModuleDatabaseName: sinon.stub().returns('xchain_btc_mainnet_indexer'),
+            getUtxoTrackerVolumeName: sinon.stub().returns('xchain-utxo-tracker-bitcoin-mainnet-data')
+        },
+        dockerService: {
+            stopContainer: sinon.stub().resolves(),
+            startContainer: sinon.stub().resolves(),
+            getContainerStopSettings: sinon.stub().resolves(null)
+        },
+        databaseService: {
+            getDatabaseContainerId: sinon.stub().resolves('db-cid'),
+            ensureDatabasePool: sinon.stub().resolves(),
+            askMariadbRootPassword: sinon.stub().resolves('root-password')
         }
     }
+}
 
+function tearDownFixture() {
+    if (savedPublicKey === undefined) delete process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY
+    else process.env.XCHAIN_NODE_BOOTSTRAP_PUBKEY = savedPublicKey
+    fs.rmSync(root, { recursive: true, force: true })
+    sinon.restore()
+}
+
+function workDirFor(coin, network, module) {
+    const workDir = workspace.getWorkDir(coin, network, module)
+    expect(workDir.startsWith(tmpDir + path.sep)).to.equal(true)
+    return workDir
+}
+
+async function prepareArchive(service, innerName, checksumName) {
+    const archivePath = await writeOuterArchive(root, bootstrapDir, innerName, checksumName)
+    await service.signBootstrapArchive(archivePath, keys.privatePath)
+    return path.basename(archivePath)
+}
+
+function rehearsalDeps(service) {
+    return {
+        fs, path, zlib, pipeline,
+        spawn: makeChildProcess(record).spawn,
+        config: { ...realConfig, EXTERNAL_DB: false },
+        bootstrap: service,
+        assertArchiveIdentity: service.assertArchiveIdentity,
+        getWorkDir: workspace.getWorkDir,
+        database: stubs.databaseService,
+        getDefaultConfig: stubs.configService.getDefaultConfig,
+        getModuleDatabaseName: stubs.configService.getModuleDatabaseName,
+        configuredDatabaseName, dockerMariadbArgs, mariadbEnv,
+        execFileAsync: async (file, args) => ({
+            stdout: args.includes('mariadb-show') ? '| Rows |\n| 3 |\n' : '', stderr: ''
+        }),
+        logger: { info() {}, warn() {}, error() {} }
+    }
+}
+
+function registerPrivateExtractionTests() {
     it('restore extracts the inner dump into the private staging directory', async function () {
         const service = loadService()
         const fileName = await prepareArchive(service, 'dump.sql.gz', 'dump.sha256')
@@ -235,7 +247,9 @@ describe('verified inner archive at the point of use', function () {
 
         expectPrivateExtraction(record, workDir)
     })
+}
 
+function registerDatabaseSwapTests() {
     it('MariaDB import streams the verified dump after its path is replaced', async function () {
         const service = loadService()
         const fileName = await prepareArchive(service, 'dump.sql.gz', 'dump.sha256')
@@ -253,6 +267,26 @@ describe('verified inner archive at the point of use', function () {
         expect(imports[0].bytes()).to.equal(VERIFIED_PAYLOAD)
     })
 
+    it('rehearsal import streams the verified dump after its path is replaced', async function () {
+        const service = loadService()
+        const fileName = await prepareArchive(service, 'dump.sql.gz', 'dump.sha256')
+        stubs.configService.getDefaultConfig.resolves({ INDEXER_BOOTSTRAP_VOLUME: bootstrapDir })
+        stubs.databaseService.askMariadbRootPassword.callsFake(async () => {
+            replaceVerifiedPath(record, 'dump.sql.gz')
+            return 'root-password'
+        })
+
+        expect(await rehearsal.rehearseBootstrapRestore(COIN, NETWORK, { file: fileName },
+            rehearsalDeps(service))).to.equal(true)
+
+        expect(record.swapped, 'swap ran between verification and import').to.be.a('string')
+        const imports = record.spawns.filter(call => call.args.includes('xchain_restore_rehearsal'))
+        expect(imports).to.have.length(1)
+        expect(imports[0].bytes()).to.equal(VERIFIED_PAYLOAD)
+    })
+}
+
+function registerTrackerSwapTests() {
     it('tracker extract streams the verified archive after its path is replaced', async function () {
         const service = loadService()
         const fileName = await prepareArchive(service, 'data.tar.gz', 'data.sha256')
@@ -285,22 +319,14 @@ describe('verified inner archive at the point of use', function () {
         expect(extracts).to.have.length(1)
         expect(extracts[0].bytes()).to.equal(VERIFIED_PAYLOAD)
     })
+}
 
-    it('rehearsal import streams the verified dump after its path is replaced', async function () {
-        const service = loadService()
-        const fileName = await prepareArchive(service, 'dump.sql.gz', 'dump.sha256')
-        stubs.configService.getDefaultConfig.resolves({ INDEXER_BOOTSTRAP_VOLUME: bootstrapDir })
-        stubs.databaseService.askMariadbRootPassword.callsFake(async () => {
-            replaceVerifiedPath(record, 'dump.sql.gz')
-            return 'root-password'
-        })
+function defineVerifiedInnerArchiveSuite() {
+    beforeEach(setUpFixture)
+    afterEach(tearDownFixture)
+    registerPrivateExtractionTests()
+    registerDatabaseSwapTests()
+    registerTrackerSwapTests()
+}
 
-        expect(await rehearsal.rehearseBootstrapRestore(COIN, NETWORK, { file: fileName },
-            rehearsalDeps(service))).to.equal(true)
-
-        expect(record.swapped, 'swap ran between verification and import').to.be.a('string')
-        const imports = record.spawns.filter(call => call.args.includes('xchain_restore_rehearsal'))
-        expect(imports).to.have.length(1)
-        expect(imports[0].bytes()).to.equal(VERIFIED_PAYLOAD)
-    })
-})
+describe('verified inner archive at the point of use', defineVerifiedInnerArchiveSuite)
