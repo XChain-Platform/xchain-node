@@ -9,6 +9,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
+const zlib = require('zlib')
 const { promisify } = require('util')
 const sinon = require('sinon')
 const { expect } = require('chai')
@@ -84,6 +85,85 @@ describe('bootstrap archive staging', function () {
         staged.cleanup()
         expect(fs.existsSync(stagingDir)).to.equal(false)
     })
+})
+
+describe('bootstrap archive staging', function () {
+    registerArchiveStagingHooks()
+
+    it('extracts the verified inner archive inside the private staging directory', async function () {
+        const innerBytes = Buffer.from('verified inner bytes')
+        const expected = crypto.createHash('sha256').update(innerBytes).digest('hex')
+        const service = loadArchiveSigning(async (file, args) => {
+            if (args[0] === 'tzf') return { stdout: 'dump.sql.gz\ndump.sha256\n' }
+            if (args[0] === 'xzOf') return { stdout: `${expected}  dump.sql.gz\n` }
+            if (args[0] === 'xzf') {
+                const extractDir = args[args.indexOf('-C') + 1]
+                fs.mkdirSync(extractDir, { recursive: true })
+                fs.writeFileSync(path.join(extractDir, 'dump.sql.gz'), innerBytes)
+                return { stdout: '' }
+            }
+            throw new Error('unexpected tar call')
+        })
+        await service.signBootstrapArchive(archivePath, keys.privatePath)
+        const staged = await service.stageVerifiedArchive(archivePath, workDir)
+        const privateInnerDir = path.join(staged.stagingDir, 'inner')
+        try {
+            const inner = await service.ensureVerifiedInnerArchive(
+                staged.stagedPath, privateInnerDir, 'dump.sql.gz', 'dump.sha256')
+            expect(inner.path.startsWith(staged.stagingDir + path.sep)).to.equal(true)
+            expect(inner.path.startsWith(workDir + path.sep)).to.equal(false)
+        } finally {
+            staged.cleanup()
+        }
+    })
+})
+
+describe('bootstrap archive staging', function () {
+    registerArchiveStagingHooks()
+
+    it('keeps the verified inode open when a shared-parent writer replaces its path', async function () {
+        const innerBytes = zlib.gzipSync('verified inner bytes')
+        const expected = crypto.createHash('sha256').update(innerBytes).digest('hex')
+        const service = loadArchiveSigning(async (file, args) => {
+            if (args[0] === 'tzf') return { stdout: 'dump.sql.gz\ndump.sha256\n' }
+            if (args[0] === 'xzOf') return { stdout: `${expected}  dump.sql.gz\n` }
+            if (args[0] === 'xzf') {
+                const extractDir = args[args.indexOf('-C') + 1]
+                fs.mkdirSync(extractDir, { recursive: true })
+                fs.writeFileSync(path.join(extractDir, 'dump.sql.gz'), innerBytes)
+                return { stdout: '' }
+            }
+            throw new Error('unexpected tar call')
+        })
+        await service.signBootstrapArchive(archivePath, keys.privatePath)
+        const staged = await service.stageVerifiedArchive(archivePath, workDir)
+        const privateInnerDir = path.join(staged.stagingDir, 'inner')
+        const inner = await service.ensureVerifiedInnerArchive(
+            staged.stagedPath, privateInnerDir, 'dump.sql.gz', 'dump.sha256')
+        const verified = await service.openVerifiedInnerArchive(inner.path, inner.sha256)
+        try {
+            const displaced = `${staged.stagingDir}.displaced`
+            fs.renameSync(staged.stagingDir, displaced)
+            fs.mkdirSync(privateInnerDir, { recursive: true })
+            fs.writeFileSync(inner.path, zlib.gzipSync('forged replacement'))
+
+            const chunks = []
+            await new Promise((resolve, reject) => {
+                fs.createReadStream(null, { fd: verified.fd, autoClose: false, start: 0 })
+                    .on('data', chunk => chunks.push(chunk))
+                    .on('end', resolve)
+                    .on('error', reject)
+            })
+            expect(zlib.gunzipSync(Buffer.concat(chunks)).toString()).to.equal('verified inner bytes')
+        } finally {
+            verified.close()
+            staged.cleanup()
+        }
+    })
+})
+
+describe('bootstrap archive staging', function () {
+    registerArchiveStagingHooks()
 
     it('refuses changed bytes when the source is modified before staging', async function () {
         const service = loadService()

@@ -33,11 +33,17 @@ let { getDatabaseContainerId, ensureDatabasePool, getExternalDbConfig, executeNa
 let databaseService = require('../database_service')
 const { dockerMariadbArgs, mariadbEnv } = require('../../utils/docker_mariadb')
 const { configuredDatabaseName } = require('../../utils/module_database_name')
-let { stageVerifiedArchive, ensureVerifiedInnerArchive } = require('./archive_signing')
+let {
+    stageVerifiedArchive, ensureVerifiedInnerArchive,
+    openVerifiedInnerArchive, listVerifiedArchiveMembers, readArchiveMemberByBasename
+} = require('./archive_signing')
 const { BootstrapIntegrityError } = require('./archive_signing')
 let { assessNodeTipForRestore } = require('../bootstrap_node_tip_guard')
 const trackerRestore = require('./tracker_restore')
-let { readBootstrapArchiveMeta, compareArchiveIdentity } = require('../bootstrap_archive_meta')
+let {
+    readBootstrapArchiveMeta, parseBootstrapMeta, compareArchiveIdentity,
+    BOOTSTRAP_META_MEMBER, META_MAX_BYTES
+} = require('../bootstrap_archive_meta')
 let { startProgress, getWorkDir } = require('./workspace')
 const { getLogger } = require('../../observability/logger')
 let logger = getLogger()
@@ -53,8 +59,14 @@ function configureDependencies(dependencies) {
     ;({ stopContainer, startContainer, getContainerStopSettings } = dependencies.dockerService)
     databaseService = dependencies.databaseService
     ;({ getDatabaseContainerId, ensureDatabasePool, getExternalDbConfig, executeNativeMariaDbCommand } = databaseService)
-    ;({ stageVerifiedArchive, ensureVerifiedInnerArchive } = dependencies.archiveSigning)
-    ;({ readBootstrapArchiveMeta, compareArchiveIdentity } = dependencies.archiveMeta)
+    ;({
+        stageVerifiedArchive, ensureVerifiedInnerArchive,
+        openVerifiedInnerArchive, listVerifiedArchiveMembers, readArchiveMemberByBasename
+    } = dependencies.archiveSigning)
+    ;({
+        readBootstrapArchiveMeta, parseBootstrapMeta, compareArchiveIdentity,
+        BOOTSTRAP_META_MEMBER, META_MAX_BYTES
+    } = dependencies.archiveMeta)
     ;({ assessNodeTipForRestore } = dependencies.nodeTipGuard)
     ;({ startProgress, getWorkDir } = dependencies.workspace)
     trackerRestore.configureDependencies(dependencies)
@@ -98,8 +110,18 @@ async function restoreBootstrap(coin, network, module, fileName, options = {}) {
 // Refuse an archive whose bootstrap.json names another module, coin or network than the restore target.
 // Runs after the signature check, so the identity compared is authenticated, and before any extract, stop or wipe. The signature
 // covers only the archive digest under one publisher key, so it proves who made the archive, not which slot it belongs to.
-async function assertArchiveIdentity(archivePath, target) {
-    const identity = compareArchiveIdentity(await readBootstrapArchiveMeta(archivePath), target)
+async function assertArchiveIdentity(archivePath, target, suppliedMembers) {
+    let meta = await readBootstrapArchiveMeta(archivePath)
+    let members = null
+    if (!meta) {
+        members = suppliedMembers === undefined
+            ? await listVerifiedArchiveMembers(archivePath)
+            : suppliedMembers
+        const body = await readArchiveMemberByBasename(
+            archivePath, members, BOOTSTRAP_META_MEMBER, META_MAX_BYTES)
+        meta = parseBootstrapMeta(body)
+    }
+    const identity = compareArchiveIdentity(meta, target)
     const label = (id) => `${id.module} ${id.coin}/${id.network}`
     if (identity.status === 'mismatch') {
         const found = identity.mismatches.map(m => `${m.field} ${m.archive}`).join(', ')
@@ -112,51 +134,72 @@ async function assertArchiveIdentity(archivePath, target) {
     if (identity.status === 'unchecked') {
         logger.info(`Note: the bootstrap archive does not declare its ${identity.unchecked.join('/')}, so that part of its identity cannot be checked against ${label(target)}.`)
     }
+    return members
 }
 
 async function inspectAndExtractArchive(coin, network, module, archivePath, workDir, options, innerName, checksumName) {
     const staged = options.stagedArchive || await stageVerifiedArchive(archivePath, workDir)
     try {
+        let members = staged.members
         if (!options.stagedArchive) {
-            await assertArchiveIdentity(staged.stagedPath, { module, coin, network })
+            members = await assertArchiveIdentity(staged.stagedPath, { module, coin, network })
         }
         await ensureDatabasePool()
         await assertNodeTipAllowsRestore(coin, network, module, staged.stagedPath, options.nodeTip)
-        return await ensureVerifiedInnerArchive(staged.stagedPath, workDir, innerName, checksumName)
-    } finally {
+        const innerWorkDir = path.join(staged.stagingDir, 'inner')
+        const inner = await ensureVerifiedInnerArchive(
+            staged.stagedPath, innerWorkDir, innerName, checksumName, members)
+        const verifiedInner = await openVerifiedInnerArchive(inner.path, inner.sha256)
+        const cleanupStaged = staged.cleanup
+        staged.cleanup = () => {
+            verifiedInner.close()
+            cleanupStaged()
+        }
+        fs.rmSync(staged.stagedPath, { force: true })
+        return {
+            innerArchive: inner.path,
+            innerArchiveFd: verifiedInner.fd,
+            innerArchiveSize: verifiedInner.size,
+            innerArchiveSha256: verifiedInner.sha256,
+            staged
+        }
+    } catch (err) {
         staged.cleanup()
+        throw err
     }
 }
 
 async function restoreBootstrapUtxoTracker(coin, network, fileName, options) {
     const context = await prepareTrackerRestore(coin, network, fileName, options)
-
-    logger.info(`Stopping ${XChainService.XCHAIN_UTXO_TRACKER} container...`)
-    // Stop with the service's budget, not docker's ten-second default; the volume is replaced next, so an unclean stop is reported, not refused.
-    await stopModuleContainer(stopContainer, XChainService.XCHAIN_UTXO_TRACKER, coin, network, context.containerId, undefined, getContainerStopSettings)
-
     try {
-        await trackerRestore.restoreTrackerVolume(context)
-        logger.info('Bootstrap restore complete')
-    } catch (err) {
-        if (err.postWipe) {
-            logger.info(
-                `[fatal] ${XChainService.XCHAIN_UTXO_TRACKER} bootstrap restore failed AFTER the LevelDB\n` +
-                `volume was wiped; the store is incomplete and the container has been left STOPPED so it\n` +
-                `cannot report a wiped store as caught up. Re-run the restore with\n` +
-                `XCHAIN_NODE_FORCE_BOOTSTRAP=1, or clear the volume and resync from scratch.`
-            )
+        logger.info(`Stopping ${XChainService.XCHAIN_UTXO_TRACKER} container...`)
+        // Stop with the service's budget, not docker's ten-second default; the volume is replaced next, so an unclean stop is reported, not refused.
+        await stopModuleContainer(stopContainer, XChainService.XCHAIN_UTXO_TRACKER, coin, network, context.containerId, undefined, getContainerStopSettings)
+
+        try {
+            await trackerRestore.restoreTrackerVolume(context)
+            logger.info('Bootstrap restore complete')
+        } catch (err) {
+            if (err.postWipe) {
+                logger.info(
+                    `[fatal] ${XChainService.XCHAIN_UTXO_TRACKER} bootstrap restore failed AFTER the LevelDB\n` +
+                    `volume was wiped; the store is incomplete and the container has been left STOPPED so it\n` +
+                    `cannot report a wiped store as caught up. Re-run the restore with\n` +
+                    `XCHAIN_NODE_FORCE_BOOTSTRAP=1, or clear the volume and resync from scratch.`
+                )
+                throw err
+            }
+            logger.info(`Starting ${XChainService.XCHAIN_UTXO_TRACKER} container after the archive was refused...`)
+            await startContainer(context.containerId)
             throw err
         }
-        logger.info(`Starting ${XChainService.XCHAIN_UTXO_TRACKER} container after the archive was refused...`)
+
+        logger.info(`Starting ${XChainService.XCHAIN_UTXO_TRACKER} container...`)
         await startContainer(context.containerId)
-        throw err
+        return true
+    } finally {
+        context.staged.cleanup()
     }
-
-    logger.info(`Starting ${XChainService.XCHAIN_UTXO_TRACKER} container...`)
-    await startContainer(context.containerId)
-
-    return true
 }
 
 async function prepareTrackerRestore(coin, network, fileName, options) {
@@ -170,20 +213,23 @@ async function prepareTrackerRestore(coin, network, fileName, options) {
 
     if (!fs.existsSync(archivePath)) throw new Error(`Bootstrap file not found: ${archivePath}`)
 
-    const innerArchive = await inspectAndExtractArchive(
+    const verified = await inspectAndExtractArchive(
         coin, network, XChainService.XCHAIN_UTXO_TRACKER, archivePath, workDir, options,
         'data.tar.gz', 'data.sha256'
     )
-
-    const containerId = await db.getModuleContainer(XChainService.XCHAIN_UTXO_TRACKER, coin, network)
-    if (!containerId) {
-        if (!db.isReady()) {
-            throw new Error(`utxo-tracker container lookup failed: MariaDB connection pool is not initialized for ${coin}/${network}`)
+    try {
+        const containerId = await db.getModuleContainer(XChainService.XCHAIN_UTXO_TRACKER, coin, network)
+        if (!containerId) {
+            if (!db.isReady()) {
+                throw new Error(`utxo-tracker container lookup failed: MariaDB connection pool is not initialized for ${coin}/${network}`)
+            }
+            throw new Error(`utxo-tracker container not found for ${coin}/${network} (DB pool is ready but no matching row in the modules table)`)
         }
-        throw new Error(`utxo-tracker container not found for ${coin}/${network} (DB pool is ready but no matching row in the modules table)`)
+        return { containerId, ...verified, volumeName, workDir }
+    } catch (err) {
+        verified.staged.cleanup()
+        throw err
     }
-
-    return { containerId, innerArchive, volumeName, workDir }
 }
 
 async function startMariaService(context, module) {
@@ -195,25 +241,29 @@ async function startMariaService(context, module) {
 async function restoreBootstrapMariaDb(coin, network, module, fileName, options) {
     const context = await prepareMariaRestore(coin, network, module, fileName, options)
     try {
-        await restoreMariaDatabase(context)
-    } catch (err) {
-        // Restart after a failure only while the database is untouched. Past the
-        // DROP it is gone or partly imported, and the service would resume over
-        // it, so it stays stopped, as restoreTrackerVolume leaves the tracker.
-        if (err.postWipe) {
-            logger.info(
-                `[fatal] ${module} bootstrap restore failed AFTER database ${context.dbName} was dropped;\n` +
-                `it is only partly re-imported and the container has been left STOPPED rather than\n` +
-                `restarted over it. Re-run the restore with XCHAIN_NODE_FORCE_BOOTSTRAP=1, or drop the\n` +
-                `database and start the service to resync from block 0.`
-            )
+        try {
+            await restoreMariaDatabase(context)
+        } catch (err) {
+            // Restart after a failure only while the database is untouched. Past the
+            // DROP it is gone or partly imported, and the service would resume over
+            // it, so it stays stopped, as restoreTrackerVolume leaves the tracker.
+            if (err.postWipe) {
+                logger.info(
+                    `[fatal] ${module} bootstrap restore failed AFTER database ${context.dbName} was dropped;\n` +
+                    `it is only partly re-imported and the container has been left STOPPED rather than\n` +
+                    `restarted over it. Re-run the restore with XCHAIN_NODE_FORCE_BOOTSTRAP=1, or drop the\n` +
+                    `database and start the service to resync from block 0.`
+                )
+                throw err
+            }
+            await startMariaService(context, module)
             throw err
         }
         await startMariaService(context, module)
-        throw err
+        return true
+    } finally {
+        context.staged.cleanup()
     }
-    await startMariaService(context, module)
-    return true
 }
 
 async function prepareMariaRestore(coin, network, module, fileName, options) {
@@ -230,34 +280,41 @@ async function prepareMariaRestore(coin, network, module, fileName, options) {
 
     if (!fs.existsSync(archivePath)) throw new Error(`Bootstrap file not found: ${archivePath}`)
 
-    const innerArchive = await inspectAndExtractArchive(
+    const verified = await inspectAndExtractArchive(
         coin, network, module, archivePath, workDir, options, 'dump.sql.gz', 'dump.sha256'
     )
+    try {
+        let dbContainerId = null
+        let rootPassword  = null
+        let externalCfg   = null
 
-    let dbContainerId = null
-    let rootPassword  = null
-    let externalCfg   = null
+        if (EXTERNAL_DB) {
+            externalCfg = await getExternalDbConfig()
+        } else {
+            dbContainerId = await getDatabaseContainerId()
+            if (!dbContainerId) throw new Error('MariaDB container not found')
+            rootPassword = await askMariadbRootPassword(coin, network)
+        }
 
-    if (EXTERNAL_DB) {
-        externalCfg = await getExternalDbConfig()
-    } else {
-        dbContainerId = await getDatabaseContainerId()
-        if (!dbContainerId) throw new Error('MariaDB container not found')
-        rootPassword = await askMariadbRootPassword(coin, network)
+        // Stop the service that owns this DB so it isn't writing rows or holding
+        // connections while we DROP and reimport (mirrors the utxo-tracker path,
+        // which stops the tracker before clearing its volume). Only a confirmed
+        // zero-row registry answer means "not installed"; a failed lookup aborts
+        // the restore rather than wiping the DB under a running service.
+        const serviceContainerId = await db.getModuleContainerStrict(module, coin, network)
+        if (serviceContainerId) {
+            logger.info(`Stopping ${module} container...`)
+            await stopModuleContainer(stopContainer, module, coin, network, serviceContainerId, undefined, getContainerStopSettings)
+        }
+
+        return {
+            dbContainerId, dbName, externalCfg, ...verified, module,
+            rootPassword, serviceContainerId, staged: verified.staged, workDir
+        }
+    } catch (err) {
+        verified.staged.cleanup()
+        throw err
     }
-
-    // Stop the service that owns this DB so it isn't writing rows or holding
-    // connections while we DROP and reimport (mirrors the utxo-tracker path,
-    // which stops the tracker before clearing its volume). Only a confirmed
-    // zero-row registry answer means "not installed"; a failed lookup aborts
-    // the restore rather than wiping the DB under a running service. Open the
-    const serviceContainerId = await db.getModuleContainerStrict(module, coin, network)
-    if (serviceContainerId) {
-        logger.info(`Stopping ${module} container...`)
-        await stopModuleContainer(stopContainer, module, coin, network, serviceContainerId, undefined, getContainerStopSettings)
-    }
-
-    return { dbContainerId, dbName, externalCfg, innerArchive, module, rootPassword, serviceContainerId, workDir }
 }
 
 async function restoreMariaDatabase(context) {
@@ -273,7 +330,7 @@ async function restoreMariaDatabase(context) {
     }
     progress.stop(`${context.dbName} restored`)
 
-    fs.rmSync(context.workDir, { recursive: true })
+    fs.rmSync(context.workDir, { recursive: true, force: true })
     logger.info('Bootstrap restore complete')
 
     return true
@@ -296,13 +353,14 @@ async function recreateMariaDatabase({ dbContainerId, dbName, externalCfg, rootP
 
 // Streams the verified dump into the recreated database; returns the progress
 // bar for the caller to close once the import has exited clean.
-async function importMariaDump({ dbContainerId, dbName, externalCfg, innerArchive, rootPassword }) {
-    const stats      = await fs.promises.stat(innerArchive)
-    const totalBytes = stats.size
+async function importMariaDump({ dbContainerId, dbName, externalCfg, innerArchiveFd, innerArchiveSize, rootPassword }) {
+    const totalBytes = innerArchiveSize
     const progress   = startProgress(`Restoring ${dbName}...`, totalBytes)
 
     await new Promise((resolve, reject) => {
-        const readStream  = fs.createReadStream(innerArchive)
+        const readStream  = fs.createReadStream(null, {
+            fd: innerArchiveFd, autoClose: false, start: 0
+        })
         const counter     = new PassThrough()
         const gunzip      = zlib.createGunzip()
 

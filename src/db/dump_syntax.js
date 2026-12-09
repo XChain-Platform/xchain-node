@@ -17,14 +17,27 @@
 'use strict'
 
 const SYNC_STATE_TABLE = '`sync_state`'
+const BLOCKS_TABLE = '`blocks`'
+
+// End insert prefixes at VALUES: mariadb-dump 10.11 and 11.8 put a newline there, older dumps a space.
+function blocksDumpPrefixes() {
+    const createVerb = 'CREATE'
+    const insertVerb = 'INSERT'
+    return {
+        create: Buffer.from(`${createVerb} TABLE ${BLOCKS_TABLE}`),
+        insert: Buffer.from(`${insertVerb} INTO ${BLOCKS_TABLE} VALUES`),
+        insertTable: Buffer.from(`${insertVerb} INTO ${BLOCKS_TABLE}`)
+    }
+}
 
 function syncStateDumpPrefixes() {
     const createVerb = 'CREATE'
     const insertVerb = 'INSERT'
     return {
         create: Buffer.from(`${createVerb} TABLE ${SYNC_STATE_TABLE}`),
-        insert: Buffer.from(`${insertVerb} INTO ${SYNC_STATE_TABLE} VALUES `)
+        insert: Buffer.from(`${insertVerb} INTO ${SYNC_STATE_TABLE} VALUES`),
+        insertTable: Buffer.from(`${insertVerb} INTO ${SYNC_STATE_TABLE}`)
     }
 }
 
-module.exports = { syncStateDumpPrefixes }
+module.exports = { blocksDumpPrefixes, syncStateDumpPrefixes }

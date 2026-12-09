@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- Bootstrap archives use a unique signed manifest, preserve verified bytes through restore, and derive database height and halt state from the shipped MariaDB dump.
 - Validator stake plans, including dry runs, validate SDK KEY_PROOF support and local proof signing before broadcast.
 - Backup retention accepts only decimal values from 1 through 99999 before any local or remote side effect.
 - Installer-created keyless hubs and regtest miners publish their HTTP APIs on loopback while keyed and explicitly configured services retain their operator-selected bindings.

@@ -21,7 +21,7 @@ const { TextDecoder } = require('util')
 const { syncStateDumpPrefixes } = require('../../db/dump_syntax')
 const { isValidRollbackGuardState } = require('../bootstrap_health_gate/halt_markers')
 
-const { create: CREATE_PREFIX, insert: INSERT_PREFIX } = syncStateDumpPrefixes()
+const { create: CREATE_PREFIX, insert: INSERT_PREFIX, insertTable: INSERT_TABLE_PREFIX } = syncStateDumpPrefixes()
 const EXPECTED_COLUMNS = ['state_key', 'state_value', 'updated_at']
 const DEFAULT_LIMIT = 16 * 1024 * 1024
 
@@ -66,10 +66,16 @@ function parseValue(buffer, state) {
     throw new Error('expected a quoted value or NULL')
 }
 
-function parseTuples(line) {
-    const buffer = line.subarray(INSERT_PREFIX.length)
+function skipWhitespace(buffer, state) {
+    while ([0x20, 0x09, 0x0a, 0x0d].includes(buffer[state.at])) state.at++
+}
+
+function parseTuples(statement) {
+    const buffer = statement.subarray(INSERT_PREFIX.length)
     const state = { at: 0 }
     const rows = []
+    let terminated = false
+    skipWhitespace(buffer, state)
     while (state.at < buffer.length) {
         if (buffer[state.at++] !== 0x28) throw new Error('expected tuple start')
         const fields = []
@@ -81,10 +87,13 @@ function parseTuples(line) {
         rows.push(fields)
         if (buffer[state.at] === 0x3b) {
             state.at++
+            terminated = true
             break
         }
         if (buffer[state.at++] !== 0x2c) throw new Error('expected tuple separator')
+        skipWhitespace(buffer, state)
     }
+    if (!terminated) throw new Error('INSERT ended without a terminator')
     if (state.at !== buffer.length) throw new Error('unexpected bytes after INSERT')
     return rows
 }
@@ -101,6 +110,7 @@ class SyncStateInspector extends Writable {
         this.mode = 'undecided'
         this.collectingCreate = false
         this.createBytes = []
+        this.insertLines = []
         this.sawCreate = false
         this.collected = 0
     }
@@ -156,10 +166,22 @@ class SyncStateInspector extends Writable {
             if (/^\) ENGINE=.*;\s*$/.test(bytes.toString('utf8'))) this.validateCreate()
         } else if (this.mode === 'insert') {
             this.account(bytes)
-            this.inspectInsert(bytes)
+            this.insertLines.push(bytes)
+            this.line = []
+            // Keep collecting: mariadb-dump 10.11 and 11.8 write one tuple per line until the terminator.
+            if (!/;\s*$/.test(bytes.toString('latin1'))) return
+            this.flushInsert()
+        } else if (this.mode === 'undecided' && bytes.length >= INSERT_TABLE_PREFIX.length && startsWith(bytes, INSERT_TABLE_PREFIX)) {
+            this.fail('sync_state INSERT line ended before VALUES')
         }
         this.line = []
         this.mode = 'undecided'
+    }
+
+    flushInsert() {
+        const lines = this.insertLines
+        this.insertLines = []
+        this.inspectInsert(Buffer.concat(lines.flatMap((line, index) => index === 0 ? [line] : [Buffer.from('\n'), line])))
     }
 
     writeChunk(chunk, encoding, callback) {
@@ -186,6 +208,11 @@ class SyncStateInspector extends Writable {
             if (probe.length >= CREATE_PREFIX.length) this.mode = 'create'
         } else if (startsWith(probe, INSERT_PREFIX)) {
             if (probe.length >= INSERT_PREFIX.length) this.mode = 'insert'
+        } else if (!this.collectingCreate && probe.length > INSERT_TABLE_PREFIX.length && startsWith(probe, INSERT_TABLE_PREFIX)) {
+            // Refuse column-list or other sync_state INSERT shapes rather than skip their rows.
+            this.fail('sync_state INSERT is not in the plain VALUES shape')
+            this.mode = 'skip'
+            this.line = []
         } else if (!this.collectingCreate) {
             this.mode = 'skip'
             this.line = []
@@ -196,6 +223,7 @@ class SyncStateInspector extends Writable {
 
     finalize(callback) {
         if (this.line.length > 0) this.finishLine()
+        if (this.mode === 'insert') this.flushInsert()
         if (this.collectingCreate) this.fail('dump ended inside sync_state CREATE TABLE')
         callback()
     }

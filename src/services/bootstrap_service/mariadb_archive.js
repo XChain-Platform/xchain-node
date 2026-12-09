@@ -23,12 +23,12 @@ let { execFile, spawn }   = require('child_process')
 const { promisify }       = require('util')
 const { PassThrough }     = require('stream')
 const { waitForProducerOutput } = require('./producer_completion')
+const { createDumpBlocksHeightInspector } = require('./dump_blocks_height_inspector')
 const { createDumpSyncStateInspector } = require('./dump_sync_state_inspector')
 let execFileAsync         = promisify(execFile)
 
 let { XChainService, SEP, EXTERNAL_DB } = require('../../config')
 const { schemaSizeSql } = require('../../db/information_schema')
-const { tipHeightSql } = require('../../db/blocks')
 let { getDefaultConfig, getModuleDatabaseName } = require('../config_service')
 let { getDatabaseContainerId, getExternalDbConfig, executeNativeMariaDbCommand } = require('../database_service')
 let databaseService = require('../database_service')
@@ -79,9 +79,10 @@ async function makeBootstrapMariaDb(coin, network, module, preflightWatermark = 
     await ensureDirWritable(context.outputDir)
 
     const dumpVerdict = await dumpMariaDatabase(context, totalBytes)
+    assertCapturedArchiveHeight(coin, network, module, context, dumpVerdict.blocks)
     await assertMariaSourceStayedHealthy(coin, network, module, preflightWatermark, context)
-    assertCapturedDumpHealthy(coin, network, module, context, dumpVerdict)
-    await finalizeMariaArchive(coin, network, module, context)
+    assertCapturedDumpHealthy(coin, network, module, context, dumpVerdict.syncState)
+    await finalizeMariaArchive(coin, network, module, context, dumpVerdict.blocks.height)
     return true
 }
 
@@ -149,23 +150,37 @@ async function dumpMariaDatabase({ dbContainerId, dbName, externalCfg, innerArch
     const counter     = new PassThrough()
     const gzipStream  = zlib.createGzip()
     const writeStream = fs.createWriteStream(innerArchive)
-    const inspector   = createDumpSyncStateInspector()
+    const blocksInspector = createDumpBlocksHeightInspector()
+    const syncStateInspector = createDumpSyncStateInspector()
     const completed   = waitForProducerOutput({
         producer: dumpProc, writeStream, streams: [counter, gzipStream], failureName: 'mariadb-dump'
     })
-    const inspected = new Promise((resolve, reject) => {
-        inspector.on('finish', resolve)
-        inspector.on('error', reject)
-    })
+    const inspected = [blocksInspector, syncStateInspector].map(inspector =>
+        new Promise((resolve, reject) => {
+            inspector.on('finish', resolve)
+            inspector.on('error', reject)
+        }))
 
     counter.on('data', chunk => progress.update(chunk.length))
     dumpProc.stderr.on('data', () => {})
     dumpProc.stdout.pipe(counter).pipe(gzipStream).pipe(writeStream)
-    counter.pipe(inspector)
-    await Promise.all([completed, inspected])
+    counter.pipe(blocksInspector)
+    counter.pipe(syncStateInspector)
+    await Promise.all([completed, ...inspected])
     const innerStats = await fs.promises.stat(innerArchive)
     progress.stop(`${dbName} dumped: ${(innerStats.size / 1024 / 1024).toFixed(1)} MB compressed`)
-    return inspector.getVerdict()
+    return {
+        blocks: blocksInspector.getVerdict(),
+        syncState: syncStateInspector.getVerdict()
+    }
+}
+
+function assertCapturedArchiveHeight(coin, network, module, { dbName, workDir }, verdict) {
+    if (Number.isInteger(verdict.height) && verdict.height >= 0 && verdict.unreadable.length === 0) return
+    const detail = verdict.unreadable.length > 0 ? ` (${verdict.unreadable.join('; ')})` : ''
+    logger.info(`Could not establish the ${dbName} tip height from its captured dump${detail}; refusing to package or sign this bootstrap.`)
+    try { fs.rmSync(workDir, { recursive: true }) } catch { /* the refusal is what matters */ }
+    throw new Error(`Cannot publish ${coin}/${network} ${module}: the ${dbName} tip height could not be read or its blocks table is empty. No archive was packaged or signed; check the database and retry.`)
 }
 
 async function assertMariaSourceStayedHealthy(coin, network, module, preflightWatermark, { dbName, workDir }) {
@@ -221,23 +236,15 @@ function assertCapturedDumpHealthy(coin, network, module, { dbName, workDir }, v
     throw new BootstrapSourceUnhealthyError(`${coin}/${network} ${module}`, reasons)
 }
 
-async function finalizeMariaArchive(coin, network, module, context) {
-    const { archiveName, checksumFile, dbContainerId, dbName, externalCfg, finalOutput, innerArchive, rootPassword, workDir } = context
+async function finalizeMariaArchive(coin, network, module, context, archiveHeight) {
+    const { archiveName, checksumFile, finalOutput, innerArchive, workDir } = context
     process.stdout.write('Computing checksum... ')
     const checksum = await computeSha256(innerArchive)
     await fs.promises.writeFile(checksumFile, `${checksum}  dump.sql.gz\n`)
     logger.info(checksum)
 
-    // The height the dump ends at, for the restore-time comparison with the
-    // coin node (BootstrapNodeTipGuard). Read after the dump so it can only
-    // sit at or above the dump's own tip. Metadata leads the wrapper so the
-    // restore reads it without a pass over the archive.
-    const archiveHeight = await readMariaDbTipHeight(dbName, { dbContainerId, rootPassword, externalCfg })
-    if (!Number.isInteger(archiveHeight) || archiveHeight < 0) {
-        logger.info(`Could not establish the ${dbName} tip height; refusing to package or sign this bootstrap.`)
-        try { fs.rmSync(workDir, { recursive: true }) } catch { /* the refusal is what matters */ }
-        throw new Error(`Cannot publish ${coin}/${network} ${module}: the ${dbName} tip height could not be read or its blocks table is empty. No archive was packaged or signed; check the database and retry.`)
-    }
+    // Use the height parsed from the same snapshot bytes that ship so a later
+    // decoder advance or rollback cannot make the metadata disagree with them.
     const metaMember = await writeBootstrapMeta(workDir, buildBootstrapMeta({ module, coin, network, height: archiveHeight }))
 
     logger.info(`Wrapping into ${archiveName}...`)
@@ -250,32 +257,7 @@ async function finalizeMariaArchive(coin, network, module, context) {
 
 }
 
-// MAX(block_index) of the decoder/indexer `blocks` table, or null when it
-// cannot be read. Both schemas carry the column; the indexer's rows can be
-// sparse but its highest index is still the height the dump reaches.
-async function readMariaDbTipHeight(dbName, { dbContainerId, rootPassword, externalCfg }) {
-    const query = tipHeightSql(dbName)
-    try {
-        let out
-        if (EXTERNAL_DB) {
-            out = await executeNativeMariaDbCommand(externalCfg, query, '-BN')
-        } else {
-            const { stdout } = await execFileAsync(
-                'docker', dockerMariadbArgs(dbContainerId, ['mariadb', '-u', 'root', '-BN', '-e', query]),
-                { env: mariadbEnv(rootPassword) }
-            )
-            out = stdout
-        }
-        const height = parseInt(String(out).trim(), 10)
-        return Number.isInteger(height) && height >= 0 ? height : null
-    } catch (err) {
-        logger.info(`Could not read the ${dbName} tip height for the archive metadata (${redactSecrets(err.message)}); publishing will refuse to sign without a height.`)
-        return null
-    }
-}
-
 module.exports = {
     configureDependencies,
-    makeBootstrapMariaDb,
-    readMariaDbTipHeight
+    makeBootstrapMariaDb
 }

@@ -43,13 +43,22 @@ async function rehearsalArchive(coin, network, fileName, deps) {
     const workDir = deps.getWorkDir(coin, network, `${module}-rehearsal`)
     const staged = await deps.bootstrap.stageVerifiedArchive(archivePath, workDir)
     try {
-        await deps.assertArchiveIdentity(staged.stagedPath, { module, coin, network })
-        const innerArchive = await deps.bootstrap.ensureVerifiedInnerArchive(
-            staged.stagedPath, workDir, 'dump.sql.gz', 'dump.sha256'
+        const members = await deps.assertArchiveIdentity(staged.stagedPath, { module, coin, network })
+        const innerWorkDir = deps.path.join(staged.stagingDir, 'inner')
+        const inner = await deps.bootstrap.ensureVerifiedInnerArchive(
+            staged.stagedPath, innerWorkDir, 'dump.sql.gz', 'dump.sha256', members
         )
-        return { innerArchive, selected, workDir }
-    } finally {
+        const verifiedInner = await deps.bootstrap.openVerifiedInnerArchive(inner.path, inner.sha256)
+        const cleanupStaged = staged.cleanup
+        staged.cleanup = () => {
+            verifiedInner.close()
+            cleanupStaged()
+        }
+        deps.fs.rmSync(staged.stagedPath, { force: true })
+        return { innerArchiveFd: verifiedInner.fd, selected, staged, workDir }
+    } catch (err) {
         staged.cleanup()
+        throw err
     }
 }
 
@@ -77,7 +86,7 @@ async function databaseCounts(context, databaseName, deps) {
     }
 }
 
-async function importRehearsal(context, innerArchive, deps) {
+async function importRehearsal(context, innerArchiveFd, deps) {
     const command = mariaTool(context, 'mariadb', [REHEARSAL_DATABASE], true, deps)
     const maria = deps.spawn(command.file, command.args,
         { stdio: ['pipe', 'inherit', 'inherit'], env: command.env })
@@ -88,7 +97,9 @@ async function importRehearsal(context, innerArchive, deps) {
             : reject(new Error(`MariaDB rehearsal restore exited with code ${code}`)))
     })
     await Promise.all([
-        deps.pipeline(deps.fs.createReadStream(innerArchive), deps.zlib.createGunzip(), maria.stdin),
+        deps.pipeline(deps.fs.createReadStream(null, {
+            fd: innerArchiveFd, autoClose: false, start: 0
+        }), deps.zlib.createGunzip(), maria.stdin),
         closed
     ])
 }
@@ -108,23 +119,25 @@ async function rehearseBootstrapRestore(coin, network, options, deps) {
     if (network !== 'mainnet') throw new Error('Bootstrap restore rehearsal requires mainnet')
     const sourceName = await rehearsalSourceDatabaseName(coin, network, deps)
     const archive = await rehearsalArchive(coin, network, options.file, deps)
-    const context = await rehearsalContext(coin, network, deps)
+    let context
     let created = false
     try {
+        context = await rehearsalContext(coin, network, deps)
         const source = await databaseCounts(context, sourceName, deps)
         await runMariaTool(context, 'mariadb', ['-e', `DROP DATABASE IF EXISTS \`${REHEARSAL_DATABASE}\``], deps)
         deps.logger.info(`Cleared any leftover disposable database ${REHEARSAL_DATABASE}`)
         await runMariaTool(context, 'mariadb-admin', ['create', REHEARSAL_DATABASE], deps)
         created = true
         deps.logger.info(`Restoring ${archive.selected} into ${REHEARSAL_DATABASE}...`)
-        await importRehearsal(context, archive.innerArchive, deps)
+        await importRehearsal(context, archive.innerArchiveFd, deps)
         const restored = await databaseCounts(context, REHEARSAL_DATABASE, deps)
         deps.logger.info(`source: rows=${source.rows} tokens=${source.tokens} issuances=${source.issuances}`)
         deps.logger.info(`${REHEARSAL_DATABASE}: rows=${restored.rows} tokens=${restored.tokens} issuances=${restored.issuances}`)
         return countsMatch(source, restored)
     } finally {
+        archive.staged.cleanup()
         deps.fs.rmSync(archive.workDir, { recursive: true, force: true })
-        if (created) {
+        if (created && context) {
             await runMariaTool(context, 'mariadb-admin', ['--force', 'drop', REHEARSAL_DATABASE], deps)
             deps.logger.info(`Removed disposable database ${REHEARSAL_DATABASE}`)
         }

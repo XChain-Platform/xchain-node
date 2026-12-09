@@ -198,7 +198,7 @@ async function stageVerifiedArchive(archivePath, workDir) {
         await fs.promises.copyFile(archivePath, stagedPath, fs.constants.COPYFILE_EXCL)
         fs.chmodSync(stagedPath, 0o600)
         await checkBootstrapSignature(stagedPath, archivePath + BOOTSTRAP_SIG_SUFFIX)
-        return { stagedPath, cleanup }
+        return { stagedPath, stagingDir, cleanup }
     } catch (err) {
         cleanup()
         throw err
@@ -220,41 +220,80 @@ async function maybeSignBootstrap(finalOutput) {
 }
 
 async function computeSha256(filePath) {
+    return computeStreamSha256(fs.createReadStream(filePath))
+}
+
+async function computeStreamSha256(stream) {
     return new Promise((resolve, reject) => {
         const hash   = crypto.createHash('sha256')
-        const stream = fs.createReadStream(filePath)
         stream.on('data',  chunk => hash.update(chunk))
         stream.on('end',   ()    => resolve(hash.digest('hex')))
         stream.on('error', err   => reject(err))
     })
 }
 
-// Extract + verify the inner archive (data.tar.gz / dump.sql.gz) from a
-// bootstrap archive whose detached signature has ALREADY been verified by the
-// caller, leaving workDir holding a verified `innerName`.
-//
-// Security-critical: the ONLY trust anchor is that outer-archive signature, so
-// the expected inner checksum is read fresh from the (verified) outer archive,
-// never from workDir. workDir is NOT a trust boundary: it lives under
-// getWorkDir() -> tmpDir, which an operator may point at shared/NFS storage via
-// XCHAIN_NODE_TMP_DIR, so a co-tenant or a hostile-env attacker could pre-plant
-// a self-consistent malicious inner archive + checksum + sentinel there. The
-// prior implementation skipped both the outer extract (when data.tar.gz +
-// data.sha256 already existed) and the checksum verify (when a `verify.ok`
-// sentinel existed), so those planted bytes were restored under a green
-// signature. Here a prior extraction is reused ONLY when the on-disk inner
-// archive re-hashes to the checksum that shipped inside the verified outer
-// archive; anything else is discarded and re-extracted from that archive. The
-// expensive inner re-hash runs every time (a work-dir marker can never be
-// trusted), but the outer full-extract is still skipped on a clean resume.
-async function ensureVerifiedInnerArchive(archivePath, workDir, innerName, checksumName) {
+async function listVerifiedArchiveMembers(archivePath) {
+    const { stdout } = await execFileAsync('tar', ['tzf', archivePath], { maxBuffer: 64 * 1024 * 1024 })
+    assertSafeArchiveMemberNames(stdout, archivePath)
+    return String(stdout).split('\n').filter(Boolean)
+}
+
+async function readArchiveMemberByBasename(archivePath, members, basename, maxBytes) {
+    const matches = members.filter(member => path.basename(member) === basename)
+    if (matches.length === 0) return null
+    if (matches.length > 1) {
+        throw new BootstrapIntegrityError(`Archive is malformed: multiple ${basename} members`)
+    }
+    try {
+        const { stdout } = await execFileAsync('tar', ['xzOf', archivePath, matches[0]], {
+            maxBuffer: maxBytes + 1024, encoding: null
+        })
+        const body = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout))
+        return body.length <= maxBytes ? body : null
+    } catch {
+        return null
+    }
+}
+
+async function openVerifiedInnerArchive(filePath, expectedSha) {
+    const fd = fs.openSync(filePath, 'r')
+    let closed = false
+    const close = () => {
+        if (closed) return
+        closed = true
+        fs.closeSync(fd)
+    }
+    try {
+        const stats = fs.fstatSync(fd)
+        if (typeof stats.isFile === 'function' && !stats.isFile()) {
+            throw new BootstrapIntegrityError(`Verified inner archive is not a regular file: ${filePath}`)
+        }
+        if (typeof process.getuid === 'function' && Number.isInteger(stats.uid) && stats.uid !== process.getuid()) {
+            throw new BootstrapIntegrityError(`Verified inner archive changed ownership before use: ${filePath}`)
+        }
+        const actualSha = await computeStreamSha256(
+            fs.createReadStream(null, { fd, autoClose: false, start: 0 }))
+        if (actualSha !== expectedSha) {
+            throw new BootstrapIntegrityError(
+                `Inner archive changed before use\n  Expected: ${expectedSha}\n  Got:      ${actualSha}`)
+        }
+        return { fd, size: stats.size, sha256: expectedSha, close }
+    } catch (err) {
+        close()
+        throw err
+    }
+}
+
+// Extract and verify the inner archive from a signature-verified outer archive.
+// Read its checksum only from the authenticated outer bytes, and keep the result
+// in the caller's private staging directory rather than a reusable shared path.
+async function ensureVerifiedInnerArchive(archivePath, workDir, innerName, checksumName, members) {
     const innerArchive = path.join(workDir, innerName)
 
     // Read the trusted expected inner checksum from the signature-verified
     // outer archive (also validates member paths before any extraction).
-    const { stdout: memberList } = await execFileAsync('tar', ['tzf', archivePath], { maxBuffer: 64 * 1024 * 1024 })
-    assertSafeArchiveMemberNames(memberList, archivePath)
-    const checksumMember = memberList.split('\n').filter(Boolean).find(m => path.basename(m) === checksumName)
+    const memberList = members || await listVerifiedArchiveMembers(archivePath)
+    const checksumMember = memberList.find(m => path.basename(m) === checksumName)
     if (!checksumMember) throw new BootstrapIntegrityError(`Archive is malformed: missing ${checksumName}`)
     const { stdout: checksumBody } = await execFileAsync('tar', ['xzOf', archivePath, checksumMember], { maxBuffer: 1024 * 1024 })
     const expectedInnerSha = checksumBody.trim().split(/\s+/)[0]
@@ -268,7 +307,8 @@ async function ensureVerifiedInnerArchive(archivePath, workDir, innerName, check
         const computed = await computeSha256(innerArchive)
         if (computed === expectedInnerSha) {
             logger.info('OK (reusing)')
-            return innerArchive
+            fs.chmodSync(innerArchive, 0o600)
+            return { path: innerArchive, sha256: expectedInnerSha }
         }
         logger.info('mismatch; discarding and re-extracting')
     }
@@ -287,13 +327,14 @@ async function ensureVerifiedInnerArchive(archivePath, workDir, innerName, check
         fs.rmSync(workDir, { recursive: true })
         throw new BootstrapIntegrityError(`Archive is malformed: missing ${innerName}`)
     }
+    fs.chmodSync(innerArchive, 0o600)
     const computed = await computeSha256(innerArchive)
     if (computed !== expectedInnerSha) {
         fs.rmSync(workDir, { recursive: true })
         throw new BootstrapIntegrityError(`Inner archive checksum mismatch\n  Expected: ${expectedInnerSha}\n  Got:      ${computed}`)
     }
     logger.info('Outer archive extracted and inner checksum verified')
-    return innerArchive
+    return { path: innerArchive, sha256: expectedInnerSha }
 }
 
 module.exports = {
@@ -307,5 +348,8 @@ module.exports = {
     stageVerifiedArchive,
     maybeSignBootstrap,
     computeSha256,
-    ensureVerifiedInnerArchive
+    ensureVerifiedInnerArchive,
+    openVerifiedInnerArchive,
+    listVerifiedArchiveMembers,
+    readArchiveMemberByBasename
 }

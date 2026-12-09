@@ -13,6 +13,7 @@ const {
     COIN,
     NETWORK,
     FAKE_DB_CONTAINER,
+    mariaBlocksDump,
     makeSpawnProc,
     drainPassThrough,
     makeStubs,
@@ -86,7 +87,7 @@ async function dumpWithConfig(overrides) {
     stubs.fs.createWriteStream.returns(writeStream)
     const bs = loadBootstrapService(stubs)
     const promise = bs.makeBootstrap(COIN, NETWORK, XChainService.XCHAIN_DECODER)
-    setImmediate(() => { dumpProc.stdout.end(); writeStream.emit('finish'); dumpProc.emit('close', 0) })
+    setImmediate(() => { dumpProc.stdout.end(Buffer.from(mariaBlocksDump([0]))); writeStream.emit('finish'); dumpProc.emit('close', 0) })
     await promise
     return stubs
 }
