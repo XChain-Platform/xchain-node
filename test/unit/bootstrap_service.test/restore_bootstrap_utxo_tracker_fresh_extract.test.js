@@ -18,6 +18,7 @@ const {
     stubVerifiedInner,
     loadBootstrapService
 } = require('./helpers/support')
+const zlib = require('zlib')
 
 let savedRequireSigned
 
@@ -60,6 +61,54 @@ describe('BootstrapService', function () {
             expect(stubs.dockerService.stopContainer.called).to.be.true
             expect(stubs.dockerService.stopContainer.firstCall.args[1], 'the tracker stops with its 120 s budget').to.equal(120)
             expect(stubs.dockerService.startContainer.called).to.be.true
+            expect(stubs.fs.rmSync.calledWithMatch(
+                sinon.match(value => String(value).endsWith('archive.tgz')),
+                sinon.match({ force: true })
+            )).to.equal(true)
+        })
+    })
+})
+
+describe('BootstrapService', function () {
+    beforeEach(saveRequireSignedBootstrapSetting)
+    afterEach(restoreRequireSignedBootstrapSetting)
+    describe('restoreBootstrapUtxoTracker(): point-of-use integrity', function () {
+        it('refuses changed stream bytes before wiping the live volume', async function () {
+            const stubs = makeStubs()
+            const archivePath = '/data/bitcoin/mainnet/xchain-utxo-tracker/bootstrap/data.tar.gz'
+            const verifiedBytes = zlib.gzipSync('verified tracker archive')
+            const changedBytes = zlib.gzipSync('changed tracker archive')
+            stubVerifiedInner(stubs, {
+                archivePath, innerName: 'data.tar.gz', checksumName: 'data.sha256',
+                initiallyPresent: false, innerBytes: verifiedBytes
+            })
+            let reads = 0
+            stubs.fs.createReadStream.callsFake(() => {
+                const stream = new (require('stream').PassThrough)()
+                const bytes = ++reads === 3 ? changedBytes : verifiedBytes
+                setImmediate(() => { stream.emit('data', bytes); stream.emit('end') })
+                return stream
+            })
+            stubs.db.getModuleContainer.resolves(FAKE_CONTAINER_ID)
+            const tarProc = makeSpawnProc()
+            stubs.spawn = sinon.stub().callsFake(() => {
+                setImmediate(() => { drainPassThrough(tarProc.stdin); tarProc.emit('close', 0) })
+                return tarProc
+            })
+
+            const bs = loadBootstrapService(stubs)
+            const error = await bs.restoreBootstrap(
+                COIN, NETWORK, XChainService.XCHAIN_UTXO_TRACKER, 'data.tar.gz'
+            ).then(() => null, reason => reason)
+
+            expect(error).to.be.an('error')
+            expect(error.name).to.equal('BootstrapIntegrityError')
+            expect(error.message).to.include('Inner archive changed while being read')
+            expect(error.postWipe).to.not.equal(true)
+            expect(stubs.execFile.getCalls().some(call =>
+                call.args[0] === 'docker' && call.args[1].join(' ').includes("! -name '.restore-staging'")))
+                .to.equal(false)
+            expect(stubs.dockerService.startContainer.calledOnceWithExactly(FAKE_CONTAINER_ID)).to.equal(true)
         })
     })
 })

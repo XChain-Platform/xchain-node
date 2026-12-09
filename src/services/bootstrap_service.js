@@ -45,7 +45,10 @@ const {
     loadBootstrapPublicKey,
     maybeSignBootstrap,
     computeSha256,
-    ensureVerifiedInnerArchive
+    ensureVerifiedInnerArchive,
+    openVerifiedInnerArchive,
+    listVerifiedArchiveMembers,
+    readArchiveMemberByBasename
 } = require('./bootstrap_service/archive_signing')
 const {
     configureDependencies: configureWorkspace,
@@ -95,7 +98,9 @@ const {
 } = require('./bootstrap_service/ensure_restored')
 
 const archiveSigning = {
-    checkBootstrapSignature, stageVerifiedArchive, computeSha256, ensureVerifiedInnerArchive, maybeSignBootstrap
+    checkBootstrapSignature, stageVerifiedArchive, computeSha256, ensureVerifiedInnerArchive,
+    openVerifiedInnerArchive,
+    listVerifiedArchiveMembers, readArchiveMemberByBasename, maybeSignBootstrap
 }
 const workspace = {
     assertBootstrapCapacity, buildDateTimeString, ensureDir, ensureDirWritable,
@@ -192,6 +197,7 @@ module.exports = {
     getBootstrapFilesList,
     makeBootstrap,
     restoreBootstrap,
+    assertArchiveIdentity,
     downloadBootstrap,
     utxoTrackerVolumeFreshness,
     UTXO_TRACKER_LISTING_COMMAND,
@@ -212,5 +218,8 @@ module.exports = {
     checkBootstrapSignature,
     stageVerifiedArchive,
     loadBootstrapPublicKey,
-    ensureVerifiedInnerArchive
+    ensureVerifiedInnerArchive,
+    openVerifiedInnerArchive,
+    listVerifiedArchiveMembers,
+    readArchiveMemberByBasename
 }

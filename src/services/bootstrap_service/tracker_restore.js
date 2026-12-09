@@ -16,11 +16,13 @@
 
 let fs = require('fs')
 let zlib = require('zlib')
+const crypto = require('crypto')
 let { execFile, spawn } = require('child_process')
 const { promisify } = require('util')
 const { PassThrough } = require('stream')
 let execFileAsync = promisify(execFile)
 let { startProgress } = require('./workspace')
+const { BootstrapIntegrityError } = require('./archive_signing')
 
 const STAGING_DIR = '/data/.restore-staging'
 const VALIDATION_STAGING_DIR = STAGING_DIR.replace(/^\/data/, '/store')
@@ -45,12 +47,14 @@ async function prepareStaging(volumeName) {
     ])
 }
 
-async function extractToStaging({ innerArchive, volumeName }) {
-    const stats = await fs.promises.stat(innerArchive)
+async function extractToStaging({ innerArchiveFd, innerArchiveSize, innerArchiveSha256, volumeName }) {
     return new Promise((resolve, reject) => {
-        const progress = startProgress('Restoring LevelDB data...', stats.size)
-        const readStream = fs.createReadStream(innerArchive)
+        const progress = startProgress('Restoring LevelDB data...', innerArchiveSize)
+        const readStream = fs.createReadStream(null, {
+            fd: innerArchiveFd, autoClose: false, start: 0
+        })
         const counter = new PassThrough()
+        const hash = crypto.createHash('sha256')
         const gunzip = zlib.createGunzip()
         const tarProc = spawn('docker', [
             'run', '--rm', '-i', '-v', `${volumeName}:/data`, 'alpine',
@@ -59,7 +63,10 @@ async function extractToStaging({ innerArchive, volumeName }) {
         let settled = false
         const fail = err => { if (!settled) { settled = true; reject(err) } }
 
-        counter.on('data', chunk => progress.update(chunk.length))
+        counter.on('data', chunk => {
+            progress.update(chunk.length)
+            hash.update(chunk)
+        })
         tarProc.stderr.on('data', () => {})
         for (const source of [readStream, counter, gunzip, tarProc]) source.on('error', fail)
         readStream.pipe(counter).pipe(gunzip).pipe(tarProc.stdin)
@@ -68,6 +75,12 @@ async function extractToStaging({ innerArchive, volumeName }) {
             if (code !== 0) {
                 const suffix = signal ? ` (signal ${signal})` : ''
                 fail(new Error(`docker tar restore exited with code ${code}${suffix}`))
+                return
+            }
+            const actualSha = hash.digest('hex')
+            if (actualSha !== innerArchiveSha256) {
+                fail(new BootstrapIntegrityError(
+                    `Inner archive changed while being read\n  Expected: ${innerArchiveSha256}\n  Got:      ${actualSha}`))
                 return
             }
             settled = true
@@ -122,17 +135,18 @@ async function discardStaging(volumeName) {
     } catch { /* the validation error is primary */ }
 }
 
-async function restoreTrackerVolume({ containerId, innerArchive, volumeName, workDir }) {
+async function restoreTrackerVolume(context) {
+    const { containerId, volumeName, workDir } = context
     let postWipe = false
     try {
         await prepareStaging(volumeName)
-        const progress = await extractToStaging({ innerArchive, volumeName })
+        const progress = await extractToStaging(context)
         await validateStagedStore(containerId, volumeName)
         postWipe = true
         await wipeLiveVolume(volumeName)
         await promoteStagedVolume(volumeName)
         progress.stop('LevelDB data restored')
-        fs.rmSync(workDir, { recursive: true })
+        fs.rmSync(workDir, { recursive: true, force: true })
     } catch (err) {
         if (postWipe) err.postWipe = true
         else await discardStaging(volumeName)
