@@ -15,7 +15,9 @@
 
 const { sinon, expect, proxyquire, moduleSuite } = require('./support/helpers')
 const { validatePort } = require('../../../src/services/config_service/validation')
-const { parsePortSpec } = require('../../../src/services/module_service/docker_args')
+const {
+    parsePortSpec, bindPublishedPortToLoopback
+} = require('../../../src/services/module_service/docker_args')
 // Load a fresh copy so a sibling suite's configureDependencies cannot swap validatePort.
 const { validatePortArgs } = proxyquire('../../../src/services/module_service/build_and_up', {
     '../config_service': { validatePort }
@@ -71,6 +73,22 @@ moduleSuite('parsePortSpec()', function () {
     })
 })
 
+moduleSuite('bindPublishedPortToLoopback()', function () {
+    it('scopes only the selected hub API mapping and leaves P2P public', function () {
+        const portArgs = ['-p', '10000:10000', '-p', '10001:10001']
+        bindPublishedPortToLoopback(portArgs, 10000, 10000)
+        expect(portArgs).to.deep.equal([
+            '-p', '127.0.0.1:10000:10000',
+            '-p', '10001:10001'
+        ])
+    })
+
+    it('fails closed when the selected mapping is absent', function () {
+        expect(() => bindPublishedPortToLoopback(['-p', '10001:10001'], 10000, 10000))
+            .to.throw('Hub API port mapping was not found')
+    })
+})
+
 moduleSuite('assertNoHostPortConflicts()', function () {
     function loadConflictCheck(getPublishedHostPorts) {
         return proxyquire('../../../src/services/module_service/docker_args', {
@@ -102,6 +120,19 @@ moduleSuite('assertNoHostPortConflicts()', function () {
             ['-p', '18080:8080', '-p', '18443:8081'], 'explorer')
         await dockerArgs.assertNoHostPortConflicts(['-p', '13306:3306'], 'database')
         expect(getPublishedHostPorts.callCount).to.equal(2)
+    })
+
+    it('detects a conflict for a loopback-scoped host port', async function () {
+        const getPublishedHostPorts = sinon.stub().resolves(
+            new Map([['10000', new Set(['other-hub'])]]))
+        const dockerArgs = loadConflictCheck(getPublishedHostPorts)
+        let threw = null
+        try {
+            await dockerArgs.assertNoHostPortConflicts(
+                ['-p', '127.0.0.1:10000:10000'], 'xchain-node-xchain-hub')
+        } catch (err) { threw = err }
+        expect(threw).to.be.an.instanceOf(Error)
+        expect(threw.message).to.include('other-hub')
     })
 
     it('keeps reporting conflicts with another container', async function () {

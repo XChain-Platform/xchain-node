@@ -170,6 +170,9 @@ async function getDefaultConfig(module, coin, network) {
         defaultConfig["HUB_DB_PASS"] = await database.getOrCreateHubDbPass()
     }
     database.mergeDefaults(defaultConfig, defaultValues)
+    if (networks.isAutoDeclaredKeylessHubAccess(defaultValues)) {
+        networks.markAutoDeclaredKeylessHubAccess(defaultConfig)
+    }
     if (EXTERNAL_DB) {
         const externalConfig = await peers.databaseService.getExternalDbConfig()
         database.applyExternalDatabase(defaultConfig, externalConfig)

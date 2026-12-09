@@ -127,13 +127,19 @@ function claimFreeHostPorts(conflicts, portArgs, requested, published, claim) {
         const { hostPort, holders } = conflicts[c]
         const entry = ports.find(p => isMovablePort(p) && String(environmentVariables[p.host]) === hostPort)
         if (!entry) continue
-        const at = portArgs.indexOf(`${environmentVariables[entry.host]}:${environmentVariables[entry.container]}`)
-        if (at < 1 || portArgs[at - 1] !== '-p') continue
+        const at = portArgs.findIndex((value, index) => {
+            if (index < 1 || portArgs[index - 1] !== '-p') return false
+            const spec = parsePortSpec(value)
+            return spec && spec.hostPort === String(environmentVariables[entry.host]) &&
+                spec.containerPort === String(environmentVariables[entry.container])
+        })
+        if (at < 1) continue
+        const bindHost = parsePortSpec(portArgs[at]).ip
         const free = nextFreeHostPort(Number(hostPort), taken)
         if (free === null) continue
         taken.add(String(free))
         environmentVariables[entry.host] = free
-        portArgs[at] = `${free}:${environmentVariables[entry.container]}`
+        portArgs[at] = `${bindHost ? bindHost + ':' : ''}${free}:${environmentVariables[entry.container]}`
         logger.info(`Host port ${hostPort} (${entry.host}) is already published by ${holders.join(', ')}; ` +
             `publishing ${module} on host port ${free} instead. Set ${entry.host} in config to choose another.`)
         conflicts.splice(c, 1)

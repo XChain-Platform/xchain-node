@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Installer-created keyless hubs and regtest miners publish their HTTP APIs on loopback while keyed and explicitly configured services retain their operator-selected bindings.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added

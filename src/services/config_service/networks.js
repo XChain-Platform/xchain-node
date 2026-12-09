@@ -24,6 +24,7 @@ let stateModule, Coin, Network, XChainService, logger, config, peers, readSecret
 let HUB_MODULE_NAME, getDockerContainerImageName
 let warnedHubConfigKeys = new Set()
 let hubDefaults = null, configuredHubNetwork = null, deploymentHubNetworks = new Set()
+const AUTO_KEYLESS_HUB_ACCESS = Symbol.for('xchain-node.auto-keyless-hub-access')
 
 function configure(dependencies) {
     ({ stateModule, Coin, Network, XChainService, logger, config, peers, readSecretHostEnv,
@@ -302,10 +303,19 @@ function declareKeylessHubAccess(defaultValues) {
         return
     }
     defaultValues["HUB_ALLOW_UNAUTHENTICATED"] = "true"
+    markAutoDeclaredKeylessHubAccess(defaultValues)
     logger.warn("WARNING: HUB_API_KEY is not set, so this hub is deployed with an UNAUTHENTICATED " +
-        "write surface (HUB_ALLOW_UNAUTHENTICATED=true). Anyone who can reach the hub port can drive " +
-        "updateconfig / registervalidator / reportreorg. Set HUB_API_KEY in the host env before " +
-        "exposing this hub beyond a trusted network.")
+        "write surface (HUB_ALLOW_UNAUTHENTICATED=true). Its API port is published on 127.0.0.1 only. " +
+        "To reach it from another host, set HUB_API_KEY in the host env (preferred), or explicitly " +
+        "export HUB_ALLOW_UNAUTHENTICATED=true to accept network access without authentication.")
+}
+
+function markAutoDeclaredKeylessHubAccess(values) {
+    Object.defineProperty(values, AUTO_KEYLESS_HUB_ACCESS, { value: true, configurable: true })
+}
+
+function isAutoDeclaredKeylessHubAccess(values) {
+    return Boolean(values && values[AUTO_KEYLESS_HUB_ACCESS] === true)
 }
 
 // Operator signer for the on-chain DOGE publishers: with XCHAIN_NODE_HUB_SIGNER_DIR set, ModuleService mounts it read-only at
@@ -355,5 +365,6 @@ module.exports = {
     configureHubBeforeKey,
     configureHubAccess,
     configureHubValidator,
-    declareKeylessHubAccess, HUB_PASSTHROUGH_VARS
+    declareKeylessHubAccess, markAutoDeclaredKeylessHubAccess,
+    isAutoDeclaredKeylessHubAccess, HUB_PASSTHROUGH_VARS
 }

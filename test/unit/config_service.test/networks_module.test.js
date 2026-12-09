@@ -135,7 +135,9 @@ function hubConfigurationTests() {
         await networks.resolveDeploymentHubNetwork()
         networks.declareKeylessHubAccess(defaults)
         expect(defaults).to.deep.equal({ HUB_ALLOW_UNAUTHENTICATED: 'true' })
+        expect(networks.isAutoDeclaredKeylessHubAccess(defaults)).to.equal(true)
         expect(logger.warn.calledOnce).to.equal(true)
+        expect(logger.warn.firstCall.args[0]).to.include('published on 127.0.0.1 only')
     })
 
     it('leaves a keyless mainnet hub fail-closed', async function () {
@@ -145,7 +147,22 @@ function hubConfigurationTests() {
         await networks.resolveDeploymentHubNetwork()
         networks.declareKeylessHubAccess(defaults)
         expect(defaults).to.deep.equal({})
+        expect(networks.isAutoDeclaredKeylessHubAccess(defaults)).to.equal(false)
         expect(logger.warn.calledOnce).to.equal(true)
+    })
+
+    it('does not mark an operator-declared keyless hub as automatic', function () {
+        configure()
+        const defaults = { HUB_ALLOW_UNAUTHENTICATED: 'true', HUB_NETWORK: 'testnet' }
+        networks.declareKeylessHubAccess(defaults)
+        expect(networks.isAutoDeclaredKeylessHubAccess(defaults)).to.equal(false)
+    })
+
+    it('does not mark a keyed hub as automatic', function () {
+        configure()
+        const defaults = { HUB_API_KEY: 'secret', HUB_NETWORK: 'testnet' }
+        networks.declareKeylessHubAccess(defaults)
+        expect(networks.isAutoDeclaredKeylessHubAccess(defaults)).to.equal(false)
     })
 
     it('injects validator environment and reports validator mode', function () {

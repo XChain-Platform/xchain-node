@@ -12,12 +12,31 @@
 
 const {
     sinon, configStub, expect, proxyquire, modulesUrls, XChainService,
-    DEFAULT_NODE_PREFIX, DEPENDENCY_HEALTH_START_PERIOD, makeStubs,
+    DEFAULT_NODE_PREFIX, DEPENDENCY_HEALTH_START_PERIOD, makeStubs, makeConfigServiceStub,
     loadModuleService, stubDockerCreate, runArgsOf, inspectMemoryBytes,
     captureConsole, proxyquireCallThru, moduleSuite
 } = require('./support/helpers')
 
-moduleSuite('buildAndUp(): module-specific port/volume branches', function () {it('includes port mapping for xchain-regtest-miner', async function () {
+moduleSuite('buildAndUp(): auto-keyless hub containment', function () {
+    it('binds only the auto-declared keyless hub API port to loopback', async function () {
+        const stubs = makeStubs()
+        const seen = stubDockerCreate(stubs)
+        const configService = makeConfigServiceStub()
+        const hubEnv = { HUB_PORT: 10000, P2P_PORT: 10001, HUB_ALLOW_UNAUTHENTICATED: 'true' }
+        Object.defineProperty(hubEnv, Symbol.for('xchain-node.auto-keyless-hub-access'), { value: true })
+        configService.getDefaultConfig.resolves(hubEnv)
+        const ms = loadModuleService(stubs, null, { './config_service': configService })
+
+        await ms.buildAndUp('xchain-hub', null, null)
+
+        const runArgs = runArgsOf(seen)
+        expect(runArgs).to.include('127.0.0.1:10000:10000')
+        expect(runArgs).to.include('10001:10001')
+        expect(runArgs).to.not.include('10000:10000')
+    })
+})
+
+moduleSuite('buildAndUp(): module-specific port/volume branches', function () {it('binds the regtest miner port to loopback by default', async function () {
             const stubs = makeStubs()
             let runArgs = null
             stubs.execFile.callsFake((cmd, args, ...rest) => {
@@ -29,6 +48,8 @@ moduleSuite('buildAndUp(): module-specific port/volume branches', function () {i
             const ms = loadModuleService(stubs)
             await ms.buildAndUp('xchain-regtest-miner', 'bitcoin', 'mainnet')
             expect(runArgs).to.include('-p')
+            expect(runArgs).to.include('127.0.0.1:3005:3005')
+            expect(runArgs).to.not.include('3005:3005')
         })
 
         it('includes port mapping for xchain-indexer and invokes cpSync filter for bundled libs', async function () {

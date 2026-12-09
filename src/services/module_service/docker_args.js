@@ -17,6 +17,7 @@
 
 let fs = require('fs')
 let path = require('path')
+const { isIP } = require('net')
 let { SERVICE_REGISTRY } = require('../../config')
 let { getUtxoTrackerVolumeName, getHubDataVolumeName } = require('../config_service')
 let { getPublishedHostPorts, getAllBoundHostPorts } = require('../docker_service')
@@ -132,6 +133,23 @@ function appendDockerPorts(portArgs, docker, environmentVariables) {
     }
 }
 
+function bindPublishedPortToHost(portArgs, hostPort, containerPort, bindHost, label = 'Published port') {
+    if (isIP(String(bindHost)) !== 4) {
+        throw new Error(`Invalid ${label} bind host: ${bindHost} (must be an IPv4 address)`)
+    }
+    const pair = `${hostPort}:${containerPort}`
+    for (let i = 1; i < portArgs.length; i++) {
+        if (portArgs[i - 1] !== '-p' || portArgs[i] !== pair) continue
+        portArgs[i] = `${bindHost}:${pair}`
+        return
+    }
+    throw new Error(`${label} mapping was not found: ${pair}`)
+}
+
+function bindPublishedPortToLoopback(portArgs, hostPort, containerPort) {
+    bindPublishedPortToHost(portArgs, hostPort, containerPort, '127.0.0.1', 'Hub API port')
+}
+
 function appendDockerVolumes(volumeArgs, docker, environmentVariables, coin, network) {
     for (const v of docker.volumes || []) {
         if (v.hostKey) {
@@ -219,6 +237,8 @@ module.exports = {
     resolveObservabilityEnv,
     buildHealthcheckArgs,
     buildModuleDockerArgs,
+    bindPublishedPortToHost,
+    bindPublishedPortToLoopback,
     parsePortSpec,
     assertNoHostPortConflicts
 }
