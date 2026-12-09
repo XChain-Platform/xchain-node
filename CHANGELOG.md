@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The deployment drift guard accepts live-network checkpoint confirmation depths above the default while retaining validation for invalid settings.
 - Bootstrap tip guards probe ambiguous 1.x nodes for the required catching-up capability and fail closed when it cannot be established.
 
+## [1.0.1] - 2026-12-06
+
+### Changed
+
+- The node depends on xchain-sdk 1.0.1.
+- The release manifest pins xchain-sdk, xchain-e2e-test, xchain-indexer, xchain-encoder and xchain-documentation at v1.0.1 and every other component at v1.0.0.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added
