@@ -32,6 +32,10 @@ STAGE_DIR="${XCHAIN_BACKUP_STAGE:-$HOME/xchain-backups}"
 BACKUP_HOST="${XCHAIN_BACKUP_HOST:?set XCHAIN_BACKUP_HOST=user@backup-box}"
 BACKUP_PATH="${XCHAIN_BACKUP_PATH:?set XCHAIN_BACKUP_PATH=/data/xchain-backups/$(hostname)}"
 KEEP="${XCHAIN_BACKUP_KEEP:-7}"          # local + remote copies to retain per DB
+if ! [[ $KEEP =~ ^[1-9][0-9]{0,4}$ ]]; then
+  printf 'backup FAILED: XCHAIN_BACKUP_KEEP must be an integer from 1 through 99999, got %q\n' "$KEEP" >&2
+  exit 1
+fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
 mkdir -p "$STAGE_DIR"
