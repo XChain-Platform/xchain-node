@@ -32,7 +32,7 @@ dockerSuite('xchain-regtest-miner Docker run command', function (fixture) {
         expect(runCmd).to.not.include('NETWORK=bitcoin-regtest')
         expect(runEntry.options.env.NODE_PORT).to.equal('18444')
         expect(runEntry.options.env.NETWORK).to.equal('bitcoin-regtest')
-        expect(runCmd).to.include('-p 3005:3005')
+        expect(runCmd).to.include('-p 127.0.0.1:3005:3005')
         expect(runCmd).to.include('--network xchain-node-bitcoin-regtest')
     })
 

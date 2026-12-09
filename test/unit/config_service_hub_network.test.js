@@ -21,6 +21,7 @@ const {
     HUB_MODULE_NAME, Coin, Network, XChainService
 } = require('../../src/config')
 const state = require('../../src/state')
+const networks = require('../../src/services/config_service/networks')
 
 // A standalone install is the subject here, so the validator env is stubbed away: read
 // from the real filesystem it would hand every case this machine's recorded network and
@@ -97,6 +98,7 @@ function registerHubNetworkResolutionCases() {
         const cfg = await hubConfig()
         expect(cfg['HUB_NETWORK']).to.equal('testnet')
         expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal('true')
+        expect(networks.isAutoDeclaredKeylessHubAccess(cfg)).to.equal(true)
     })
 
     it('prefers the registered stacks over the command tokens', async function () {
@@ -169,6 +171,7 @@ function registerMainnetKeylessCases() {
         runningCommand('install', 'bitcoin', 'mainnet')
         const cfg = await hubConfig()
         expect(cfg['HUB_ALLOW_UNAUTHENTICATED']).to.equal('true')
+        expect(networks.isAutoDeclaredKeylessHubAccess(cfg)).to.equal(false)
     })
 }
 
