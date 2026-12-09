@@ -544,6 +544,11 @@ jobs:
       #      while the chain ran 143 blocks ahead. The install attaches the bitcoin
       #      indexer to the coin's docker network, so its container name on the
       #      indexer's own port serves, the same value the hub is handed above.
+      #   4. A route from the e2e container to the bitcoin MINER. The installer
+      #      publishes every regtest miner on 127.0.0.1 only, so the gateway
+      #      address of item 2 refuses the miner's port. The e2e container joins
+      #      the bitcoin docker network (container_networks.js) and reaches the
+      #      miner by container name on its container port.
       #
       # Only ports and those two routes go in the files: credentials are generated
       # into the untracked .local sidecars by the install itself, exactly as before.
@@ -574,6 +579,8 @@ jobs:
           mkdir -p config
           write_ports "config/$COIN-regtest" "$BASE" \
             "BTC_SERVICE_HOST=$XCHAIN_NODE_EXTERNAL_DB_HOST" \
+            "BTC_REGTEST_MINER_URL=xchain-node-bitcoin-regtest-xchain-regtest-miner" \
+            "BTC_REGTEST_MINER_API_PORT=3005" \
             "BTC_INDEXER_API_URL=http://xchain-node-bitcoin-regtest-xchain-indexer:3004"
           write_ports config/bitcoin-regtest 3020
 

@@ -72,12 +72,19 @@ describe('crossChainNetworksFor', function () {
         expect(networks).to.deep.equal(expected)
     })
 
-    it('applies to the indexer only: every other module gets no extra networks', function () {
+    it('applies to the indexer and the e2e suite only: every other module gets no extra networks', function () {
         for (const module of [XChainService.XCHAIN_DECODER, XChainService.XCHAIN_ENCODER,
-                              XChainService.XCHAIN_UTXO_TRACKER, 'xchain-hub', 'xchain-sync']) {
+                              XChainService.XCHAIN_UTXO_TRACKER, XChainService.XCHAIN_REGTEST_MINER,
+                              'xchain-hub', 'xchain-sync']) {
             expect(crossChainNetworksFor(module, 'bitcoin', 'regtest', installed),
                 module + ' must not gain cross-chain networks').to.deep.equal([])
         }
+    })
+
+    it('joins the e2e suite container to the sibling coin networks of its own tier', function () {
+        const networks = crossChainNetworksFor(XChainService.XCHAIN_E2E_TEST, 'dogecoin', 'regtest', installed)
+        expect(networks).to.deep.equal([getDockerNetwork('bitcoin', 'regtest')])
+        expect(crossChainNetworksFor(XChainService.XCHAIN_E2E_TEST, 'bitcoin', 'regtest', { bitcoin: ['regtest'] })).to.deep.equal([])
     })
 
     it('is inert without a coin/network context (shared or one-shot containers)', function () {
