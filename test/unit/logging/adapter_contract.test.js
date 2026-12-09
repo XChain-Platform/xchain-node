@@ -43,6 +43,8 @@ function expectNoGlobalOutput() {
 function operationHelpers() {
     const pubkey = 'ab'.repeat(32)
     const sdk = {
+        version: 'fixture-with-key-proof',
+        getActionFields: () => ['VERSION', 'AMOUNT', 'SIGNING_PUBKEY', 'KEY_PROOF'],
         explorer: {
             getStatus: sinon.stub().resolves({}),
             getValidators: sinon.stub().resolves({ data: [] })
@@ -55,7 +57,8 @@ function operationHelpers() {
             pubkey,
             sdk,
             session: {},
-            address: 'mStakeAddress'
+            address: 'mStakeAddress',
+            signKeyProof: sinon.stub().returns('cd'.repeat(64))
         }),
         stakeTiming: () => ({
             activationBlocks: 6,

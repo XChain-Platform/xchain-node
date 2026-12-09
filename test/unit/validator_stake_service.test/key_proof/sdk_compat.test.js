@@ -66,6 +66,51 @@ describe('ValidatorStakeService SDK key proof compatibility', function () {
         expect(error.calls.mint).to.have.length(0)
         expect(error.calls.stake).to.have.length(0)
     })
+})
+
+describe('ValidatorStakeService SDK key proof compatibility', function () {
+
+    it('refuses an unsupported SDK during the dry run', async function () {
+        const signKeyProof = sinon.stub().throws(new Error('proof must not be read'))
+        let error = null
+        try {
+            await run(
+                { broadcast: false },
+                { xchain: 25000, coin: '0.001', sdkVersion: '0.17.4', sdkStakeFields: LEGACY_FIELDS },
+                {}, { signKeyProof })
+        } catch (err) { error = err }
+        sinon.assert.notCalled(signKeyProof)
+        expect(error).to.be.an('error')
+        expect(error.message).to.include('Installed XChain SDK 0.17.4')
+        expect(error.calls.mint).to.have.length(0)
+        expect(error.calls.stake).to.have.length(0)
+    })
+
+    it('signs the proof during a supported dry run and surfaces signing failures', async function () {
+        const signingError = new Error('key does not match')
+        let error = null
+        try {
+            await run(
+                { broadcast: false },
+                { xchain: 25000, coin: '0.001', sdkStakeFields: PROOF_FIELDS },
+                {}, { signKeyProof: sinon.stub().throws(signingError) })
+        } catch (err) { error = err }
+        expect(error).to.equal(signingError)
+        expect(error.calls.mint).to.have.length(0)
+        expect(error.calls.stake).to.have.length(0)
+    })
+
+    it('signs a supported proof exactly once during a successful dry run', async function () {
+        const signKeyProof = sinon.stub().returns(KEY_PROOF)
+        const { result, calls } = await run(
+            { broadcast: false },
+            { xchain: 25000, coin: '0.001', sdkStakeFields: PROOF_FIELDS },
+            {}, { signKeyProof })
+        sinon.assert.calledOnce(signKeyProof)
+        expect(result.dryRun).to.equal(true)
+        expect(calls.mint).to.have.length(0)
+        expect(calls.stake).to.have.length(0)
+    })
 
     it('takes the legacy branch for the real installed SDK', function () {
         const sdk = new XChainSDK({ network: 'bitcoin-regtest', compactTickers: false, preflight: false })
