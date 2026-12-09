@@ -203,21 +203,13 @@ async function refreshStakeBeforeSend(context, progress) {
 }
 
 function prepareBroadcast(context) {
-    const { opts, plan, STAKE_TICK, network, coins, address, signKeyProof, keyProofSupport } = context
+    const { opts, plan, STAKE_TICK } = context
     // Allow long indexer waits while honoring positive fractional minute values.
     const timeoutMin = Number(opts.timeout)
     context.timeoutMs = (Number.isFinite(timeoutMin) && timeoutMin > 0 ? timeoutMin : 120) * 60 * 1000
     context.baseEncoder = {}
     if (context.feePolicy.feePerKb !== undefined) context.baseEncoder.feePerKb = context.feePolicy.feePerKb
     context.maxFeeSats = context.feePolicy.maxFeeSats
-    if (!keyProofSupport.supported) {
-        throw context.fail('Installed XChain SDK ' + keyProofSupport.version +
-            ' cannot build the required STAKE v1 KEY_PROOF. Update the SDK. Nothing was sent.')
-    }
-    context.keyProof = signKeyProof({
-        network, coin: stakeCoin(coins), source: address, action: 'STAKE', version: 1
-    })
-
     // Check every MINT amount before the first send: one past 8 places is rejected after its fee is spent.
     const mintTexts = plan.mints.map(mintAmountText)
     const malformed = plan.mints.filter((a, i) => mintTexts[i] === null)
@@ -311,6 +303,16 @@ function logDryRun(log, stepCount) {
     log('')
 }
 
+function createStakeKeyProof(keyProofSupport, signKeyProof, network, coins, address, fail) {
+    if (!keyProofSupport.supported) {
+        throw fail('Installed XChain SDK ' + keyProofSupport.version +
+            ' cannot build the required STAKE v1 KEY_PROOF. Update the SDK. Nothing was sent.')
+    }
+    return signKeyProof({
+        network, coin: stakeCoin(coins), source: address, action: 'STAKE', version: 1
+    })
+}
+
 function createStakeValidator(helpers) {
     const { openValidatorSession, stakeTiming, readChainState, planMints, explorerUrl,
         chainedInputs, waitForBalance, fail, paren, STAKE_TICK, DEFAULT_STAKE_AMOUNT,
@@ -359,6 +361,7 @@ function createStakeValidator(helpers) {
             log('')
             return { staked: false, plan, blockers }
         }
+        const keyProof = createStakeKeyProof(keyProofSupport, signKeyProof, network, coins, address, fail)
         if (!opts.broadcast) {
             logDryRun(log, steps.length)
             return { staked: false, plan, dryRun: true }
@@ -366,8 +369,7 @@ function createStakeValidator(helpers) {
 
         return broadcastStake({ opts, sdk, session, address, coins, pubkey, amount, plan, log, timing,
             explorerUrl, chainedInputs, waitForBalance, paren, STAKE_TICK, sendLock, fail,
-            readChainState, planMints, network, feePolicy, assertSpendingAllowed, signKeyProof,
-            keyProofSupport, deps })
+            readChainState, planMints, network, feePolicy, assertSpendingAllowed, keyProof, deps })
     }
 }
 

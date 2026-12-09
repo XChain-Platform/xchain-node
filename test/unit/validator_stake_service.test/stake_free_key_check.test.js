@@ -91,7 +91,8 @@ describe('ValidatorStakeService free-key check, delegations', function () {
     it('asks the explorer for the delegations by pubkey', async function () {
         const { sdk } = makeSdk({ xchain: 25000, coin: '0.001' })
         await stakeValidator({}, { settings: { enabled: true, pubkey: PUBKEY, network: 'testnet' },
-            wallets: { STAKE_ADDRESS: ADDRESS, STAKE_WIF_SECRET: 'cFakeWif' }, makeSdk: () => sdk, sdk: {}, log: () => {} })
+            wallets: { STAKE_ADDRESS: ADDRESS, STAKE_WIF_SECRET: 'cFakeWif' }, makeSdk: () => sdk, sdk: {},
+            signKeyProof: () => 'cd'.repeat(64), log: () => {} })
         expect(sdk.explorer.getDelegations.firstCall.args.slice(0, 2)).to.deep.equal([PUBKEY, 'pubkey'])
     })
 
