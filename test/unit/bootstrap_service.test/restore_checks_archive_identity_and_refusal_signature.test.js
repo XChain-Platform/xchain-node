@@ -73,6 +73,26 @@ describe('BootstrapService', function () {
     beforeEach(allowUnsignedBootstrap)
     afterEach(restoreRequireSignedBootstrapSetting)
     describe('restoreBootstrap(): archive identity', function () {
+        it('refuses a non-leading bootstrap.json that declares another coin', async function () {
+            const stubs = makeStubs()
+            stubs.archiveMeta.readBootstrapArchiveMeta.resolves(null)
+            stubs.execFile.callsFake((cmd, args) => {
+                if (cmd === 'tar' && args[0] === 'tzf') {
+                    return Promise.resolve({ stdout: 'dump.sql.gz\ndump.sha256\nmeta/bootstrap.json\n' })
+                }
+                if (cmd === 'tar' && args[0] === 'xzOf' && args[2] === 'meta/bootstrap.json') {
+                    return Promise.resolve({ stdout: JSON.stringify(declared(XChainService.XCHAIN_DECODER, 'litecoin')) })
+                }
+                return Promise.resolve({ stdout: '' })
+            })
+            const bs = loadBootstrapService(stubs)
+            const err = await bs.assertArchiveIdentity('/private/archive.tgz', {
+                module: XChainService.XCHAIN_DECODER, coin: COIN, network: NETWORK
+            }).then(() => null, reason => reason)
+            expect(err && err.name).to.equal('BootstrapIntegrityError')
+            expect(err.message).to.include('coin litecoin')
+        })
+
         it('uses the private staged path for every authenticated archive read', async function () {
             const stubs = makeStubs()
             stubVerifiedInner(stubs, { archivePath: DECODER_ARCHIVE, innerName: 'dump.sql.gz', checksumName: 'dump.sha256' })
@@ -92,6 +112,13 @@ describe('BootstrapService', function () {
             expect(tarCalls.every(call => call.args[1].includes(stagedPath))).to.equal(true)
             expect(tarCalls.some(call => call.args[1].includes(DECODER_ARCHIVE))).to.equal(false)
         })
+    })
+})
+
+describe('BootstrapService', function () {
+    beforeEach(allowUnsignedBootstrap)
+    afterEach(restoreRequireSignedBootstrapSetting)
+    describe('restoreBootstrap(): archive identity', function () {
 
         it('refuses a tracker archive declaring another coin/network before anything is stopped, wiped or extracted', async function () {
             const stubs = makeStubs()

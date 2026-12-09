@@ -39,10 +39,14 @@ function loadHarness() {
         'child_process': { execFile, spawn: fakeSpawn },
         '../services/bootstrap_service': {
             getBootstrapFilesList: async () => ['archive.tar'],
-            stageVerifiedArchive: async () => ({ stagedPath, cleanup() {} }),
+            stageVerifiedArchive: async () => ({ stagedPath, stagingDir: workDir, cleanup() {} }),
             ensureVerifiedInnerArchive: async archive => {
                 archiveReads.push(archive)
-                return innerArchive
+                return { path: innerArchive, sha256: 'verified' }
+            },
+            openVerifiedInnerArchive: async archive => {
+                const fd = fs.openSync(archive, 'r')
+                return { fd, close: () => fs.closeSync(fd) }
             }
         },
         '../services/bootstrap_service/restore_archive': {

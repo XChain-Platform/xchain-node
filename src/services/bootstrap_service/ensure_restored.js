@@ -120,7 +120,7 @@ async function assessVerifiedNodeTipBeforeRestore(coin, network, module, archive
     const workDir = getWorkDir(coin, network, `${module}-preflight`)
     const staged = await stageVerifiedArchive(archivePath, workDir)
     try {
-        await assertArchiveIdentity(staged.stagedPath, target)
+        staged.members = await assertArchiveIdentity(staged.stagedPath, target)
         const tip = await assessNodeTipForRestore({ coin, network, module, archivePath: staged.stagedPath })
         return { staged, tip }
     } catch (err) {

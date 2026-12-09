@@ -151,10 +151,14 @@ function readLeadingArchiveMember(archivePath, memberName, { maxBytes = META_MAX
 // integer or null.
 async function readBootstrapArchiveMeta(archivePath) {
     const body = await readLeadingArchiveMember(archivePath, BOOTSTRAP_META_MEMBER)
+    return parseBootstrapMeta(body)
+}
+
+function parseBootstrapMeta(body) {
     if (!body) return null
     let parsed
     try {
-        parsed = JSON.parse(body.toString('utf8'))
+        parsed = JSON.parse(Buffer.isBuffer(body) ? body.toString('utf8') : String(body))
     } catch {
         return null
     }
@@ -197,9 +201,11 @@ function compareArchiveIdentity(meta, target) {
 module.exports = {
     BOOTSTRAP_META_MEMBER,
     BOOTSTRAP_META_FORMAT,
+    META_MAX_BYTES,
     buildBootstrapMeta,
     writeBootstrapMeta,
     readBootstrapArchiveMeta,
+    parseBootstrapMeta,
     compareArchiveIdentity,
     // Exported for tests
     parseTarHeader,

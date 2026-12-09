@@ -25,6 +25,24 @@ const NETWORK = 'mainnet'
 const FAKE_CONTAINER_ID = 'a'.repeat(64)
 const FAKE_DB_CONTAINER = 'b'.repeat(64)
 
+function mariaBlocksDump(heights = [0], { indexer = false } = {}) {
+    const columns = indexer
+        ? ['  `id` bigint unsigned NOT NULL,', '  `block_index` bigint unsigned DEFAULT NULL,', '  `payload` text DEFAULT NULL,']
+        : ['  `block_index` bigint unsigned NOT NULL,', '  `block_hash` varchar(128) NOT NULL,', '  `payload` text DEFAULT NULL,']
+    const rows = heights.map((height, index) => indexer
+        ? `(${index + 1},${height === null ? 'NULL' : height},NULL)`
+        : `(${height},'hash-${height}',NULL)`)
+    return [
+        'CREATE TABLE `blocks` (',
+        ...columns,
+        `  PRIMARY KEY (\`${indexer ? 'id' : 'block_index'}\`)`,
+        ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;',
+        // Match mariadb-dump 10.11 and 11.8: VALUES ends its line, then one tuple per line.
+        rows.length > 0 ? `INSERT INTO \`blocks\` VALUES\n${rows.join(',\n')};` : '',
+        ''
+    ].join('\n')
+}
+
 /** Make a fake axios streaming response */
 function makeAxiosStreamResponse(statusCode = 200, contentLength = '1024') {
     const dataStream = new PassThrough()
@@ -49,6 +67,9 @@ function makeFileSystemStubs() {
         mkdirSync:          sinon.stub(),
         mkdtempSync:        sinon.stub().callsFake(prefix => `${prefix}test`),
         chmodSync:          sinon.stub(),
+        openSync:           sinon.stub().returns(41),
+        closeSync:          sinon.stub(),
+        fstatSync:          sinon.stub().returns({ isFile: () => true, size: 1024 * 1024, uid: process.getuid ? process.getuid() : 0 }),
         statfsSync:         sinon.stub().returns({ bavail: Number.MAX_SAFE_INTEGER, bsize: 4096 }),
         rmSync:             sinon.stub(),
         accessSync:         sinon.stub(),
@@ -76,7 +97,7 @@ function makeServiceStubs() {
 
     const axiosStub = sinon.stub()
 
-    const execFileStub = sinon.stub()
+    const execFileStub = sinon.stub().resolves({ stdout: '', stderr: '' })
 
     const zlibStub = {
         createGzip:   sinon.stub().callsFake(() => new PassThrough()),
@@ -168,11 +189,15 @@ function makeBootstrapPolicyStubs() {
     // BootstrapNodeTipGuard.test.js).
     // The restore-time reader defaults to "no metadata" (a legacy archive), so the identity check passes through and restore
     // MECHANICS stay the subject; the comparison itself is the real one.
+    const realArchiveMeta = require('../../../../src/services/bootstrap_archive_meta')
     const archiveMetaStub = {
-        buildBootstrapMeta: require('../../../../src/services/bootstrap_archive_meta').buildBootstrapMeta,
+        BOOTSTRAP_META_MEMBER: realArchiveMeta.BOOTSTRAP_META_MEMBER,
+        META_MAX_BYTES: realArchiveMeta.META_MAX_BYTES,
+        buildBootstrapMeta: realArchiveMeta.buildBootstrapMeta,
         writeBootstrapMeta: sinon.stub().resolves('bootstrap.json'),
         readBootstrapArchiveMeta: sinon.stub().resolves(null),
-        compareArchiveIdentity: require('../../../../src/services/bootstrap_archive_meta').compareArchiveIdentity
+        parseBootstrapMeta: realArchiveMeta.parseBootstrapMeta,
+        compareArchiveIdentity: realArchiveMeta.compareArchiveIdentity
     }
     const nodeTipGuardStub = {
         assessNodeTipForRestore: sinon.stub().resolves({ verdict: 'unknown', refuse: false, detail: 'not compared in this test' })
@@ -324,7 +349,10 @@ function makeBootstrapOverrides(stubs, execFileCb) {
             buildBootstrapMeta:       stubs.archiveMeta.buildBootstrapMeta,
             writeBootstrapMeta:       stubs.archiveMeta.writeBootstrapMeta,
             readBootstrapArchiveMeta: stubs.archiveMeta.readBootstrapArchiveMeta,
-            compareArchiveIdentity:   stubs.archiveMeta.compareArchiveIdentity
+            parseBootstrapMeta:       stubs.archiveMeta.parseBootstrapMeta,
+            compareArchiveIdentity:   stubs.archiveMeta.compareArchiveIdentity,
+            BOOTSTRAP_META_MEMBER:    stubs.archiveMeta.BOOTSTRAP_META_MEMBER,
+            META_MAX_BYTES:           stubs.archiveMeta.META_MAX_BYTES
         },
         './bootstrap_node_tip_guard': {
             assessNodeTipForRestore: stubs.nodeTipGuard.assessNodeTipForRestore
@@ -349,6 +377,7 @@ module.exports = {
     NETWORK,
     FAKE_CONTAINER_ID,
     FAKE_DB_CONTAINER,
+    mariaBlocksDump,
     makeSpawnProc,
     drainPassThrough,
     makeAutoSpawn,

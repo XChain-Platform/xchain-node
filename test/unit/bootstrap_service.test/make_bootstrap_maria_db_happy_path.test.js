@@ -13,6 +13,7 @@ const {
     COIN,
     NETWORK,
     FAKE_DB_CONTAINER,
+    mariaBlocksDump,
     makeSpawnProc,
     drainPassThrough,
     makeStubs,
@@ -65,7 +66,7 @@ async function createMariaDbBootstrap() {
     const promise = bs.makeBootstrap(COIN, NETWORK, XChainService.XCHAIN_DECODER)
 
     setImmediate(() => {
-        dumpProc.stdout.end()
+        dumpProc.stdout.end(Buffer.from(mariaBlocksDump([52428800])))
         writeStream.emit('finish')
         dumpProc.emit('close', 0)
     })
@@ -106,13 +107,13 @@ describe('BootstrapService', function () {
             expect(postDumpCall.args[3].since, 'the post-dump reading must carry the pre-flight watermark')
                 .to.deep.equal((await preflightCall.returnValue).watermark)
 
-            // The archive carries its end height (MAX(block_index) of the
-            // dumped blocks table, here whatever the execFile stub answers) as a
+            // The archive carries the highest block_index from the captured
+            // dump as a
             // bootstrap.json member that LEADS the wrapper, so a restore can read
             // it without a pass over the archive.
             const heightQuery = stubs.execFile.getCalls().map(c => c.args)
                 .find(([cmd, args]) => cmd === 'docker' && Array.isArray(args) && args.some(a => /MAX\(block_index\)/.test(String(a))))
-            expect(heightQuery, 'the tip height is read from the dumped database').to.exist
+            expect(heightQuery, 'no later live tip query may race the snapshot').to.not.exist
             expect(stubs.archiveMeta.writeBootstrapMeta.calledOnce).to.equal(true)
             const [, metaBody] = stubs.archiveMeta.writeBootstrapMeta.firstCall.args
             expect(metaBody).to.include({ format: 1, module: XChainService.XCHAIN_DECODER, coin: COIN, network: NETWORK, height: 52428800 })
@@ -160,7 +161,7 @@ describe('BootstrapService', function () {
             const promise = bs.makeBootstrap(COIN, NETWORK, XChainService.XCHAIN_DECODER)
 
             setImmediate(() => {
-                dumpProc.stdout.end()
+                dumpProc.stdout.end(Buffer.from(mariaBlocksDump([0])))
                 writeStream.emit('finish')
                 dumpProc.emit('close', 0)
             })
@@ -217,9 +218,6 @@ describe('BootstrapService', function () {
             stubs.execFile = sinon.stub().callsFake((cmd, args) => {
                 execCallCount++
                 if (execCallCount === 1) return Promise.reject(new Error('size estimate failed'))
-                if (cmd === 'docker' && args.some(arg => /MAX\(block_index\)/.test(String(arg)))) {
-                    return Promise.resolve({ stdout: '0\n' })
-                }
                 return Promise.resolve({ stdout: '' })
             })
 
@@ -243,7 +241,7 @@ describe('BootstrapService', function () {
             const promise = bs.makeBootstrap(COIN, NETWORK, XChainService.XCHAIN_DECODER)
 
             setImmediate(() => {
-                dumpProc.stdout.end()
+                dumpProc.stdout.end(Buffer.from(mariaBlocksDump([0])))
                 writeStream.emit('finish')
                 dumpProc.emit('close', 0)
             })
@@ -288,7 +286,7 @@ describe('BootstrapService', function () {
             const promise = bs.makeBootstrap(COIN, NETWORK, XChainService.XCHAIN_INDEXER)
 
             setImmediate(() => {
-                dumpProc.stdout.end()
+                dumpProc.stdout.end(Buffer.from(mariaBlocksDump([0], { indexer: true })))
                 writeStream.emit('finish')
                 dumpProc.emit('close', 0)
             })

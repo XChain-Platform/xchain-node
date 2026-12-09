@@ -5,10 +5,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+const fs = require('fs')
+const path = require('path')
 const {
     COIN,
     NETWORK,
     FAKE_DB_CONTAINER,
+    mariaBlocksDump,
     PassThrough,
     XChainService,
     drainPassThrough,
@@ -30,7 +33,7 @@ const CAPTURED_HALT = [
     ''
 ].join('\n')
 
-function startCreate({ skip = false } = {}) {
+function startCreate({ skip = false, dumpText = mariaBlocksDump([0]) + CAPTURED_HALT } = {}) {
     const stubs = makeStubs()
     stubs.databaseService.getDatabaseContainerId.resolves(FAKE_DB_CONTAINER)
     stubs.databaseService.askMariadbRootPassword.resolves('rootpass')
@@ -51,7 +54,7 @@ function startCreate({ skip = false } = {}) {
     const service = loadBootstrapService(stubs)
     const promise = service.makeBootstrap(COIN, NETWORK, XChainService.XCHAIN_DECODER)
     setImmediate(() => {
-        dumpProc.stdout.end(Buffer.from(CAPTURED_HALT))
+        dumpProc.stdout.end(Buffer.from(dumpText))
         writeStream.emit('finish')
         dumpProc.emit('close', 0)
     })
@@ -68,6 +71,19 @@ describe('BootstrapService captured sync_state inspection', function () {
         expect(err.message).to.match(/captured dump carries an xchain-sync halt_pending copy/)
         expect(stubs.fs.rmSync.called).to.equal(true)
         expect(stubs.fs.promises.writeFile.called).to.equal(false)
+        expect(stubs.execFile.getCalls().some(call =>
+            call.args[0] === 'tar' && (call.args[1] || [])[0] === 'czf')).to.equal(false)
+    })
+
+    it('refuses a pending halt captured in the real 11.8 mariadb-dump layout', async function () {
+        const dumpText = fs.readFileSync(
+            path.join(__dirname, '../../../fixtures/mariadb_dump/decoder_halt_pending_11.8.sql'), 'utf8')
+        const { promise, stubs } = startCreate({ dumpText })
+        let err
+        try { await promise } catch (caught) { err = caught }
+        expect(err).to.exist
+        expect(err.name).to.equal('BootstrapSourceUnhealthyError')
+        expect(err.message).to.match(/captured dump carries an xchain-sync halt_pending copy/)
         expect(stubs.execFile.getCalls().some(call =>
             call.args[0] === 'tar' && (call.args[1] || [])[0] === 'czf')).to.equal(false)
     })
