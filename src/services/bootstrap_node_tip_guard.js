@@ -44,8 +44,10 @@
  * Whether the service waits is read from the service itself: an image with
  * the fix publishes `node_catching_up` on its status surface (null when not
  * waiting), so its presence is the capability. When the surface cannot be read,
- * the target container's package.json version decides. Platform-stream releases from 0.16.0
- * through 0.x carry the wait; legacy 1.x releases predate it. The indexer always passes because it follows its decoder.
+ * the target container's package.json version and source capability decide.
+ * Platform-stream releases from 0.16.0 through 0.x carry the wait. Major 1 is
+ * ambiguous between the legacy stream and the platform stream, so its source
+ * must carry node_catching_up. The indexer always passes because it follows its decoder.
  *
  * Escape hatch: XCHAIN_NODE_SKIP_NODE_TIP_GUARD=1 (loudly warned), matching
  * the other XCHAIN_NODE_SKIP_* gates.
@@ -53,17 +55,17 @@
 
 const { execFile } = require('child_process')
 const { promisify } = require('util')
-const fs = require('fs')
-const path = require('path')
 const execFileAsync = promisify(execFile)
 
 const { XChainService, NODE_MODULE_NAME } = require('../config')
+const { projectFolders } = require('../config/module_names')
 const gate = require('./bootstrap_health_gate');
 const archiveMeta = require('./bootstrap_archive_meta');
 const config = require('../config');
 const { sleep } = require('../utils/helpers')
 const configService = require('./config_service')
 const state = require('../state'), versionService = require('./version_service')
+require('./bootstrap_node_tip_guard/moved_port_claim')
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
 
@@ -79,12 +81,12 @@ const NODE_CLI_ARGS = {
 // First release whose decoder and utxo-tracker wait out a node in initial
 // block download instead of reconciling a reorg that never happened.
 const CATCH_UP_WAIT_SINCE = [0, 16, 0]
-// Major 1 is the older legacy stream until a platform 1.0.0 release exists.
+// A bare major-1 version is ambiguous between legacy and platform streams.
 const PLATFORM_STREAM_BEFORE = [1, 0, 0]
 
 // The service status surface is asked a few times: `install` starts the
 // container and restores right after, so the API may still be coming up.
-const STATUS_PROBE_ATTEMPTS = 3
+const STATUS_PROBE_ATTEMPTS = 13
 const STATUS_PROBE_DELAY_MS = 5000
 const VERDICT = Object.freeze({
     OK:            'ok',
@@ -145,11 +147,12 @@ function versionAtLeast(version, floor) {
 
 // Does this service wait out a catching-up node? The status surface is the
 // authority when it can be read; the version is the fallback.
-function serviceWaitsOutCatchUp(module, { statusPayload = null, version = null } = {}) {
+function serviceWaitsOutCatchUp(module, { statusPayload = null, imageHasCatchUp = false, version = null } = {}) {
     if (module === XChainService.XCHAIN_INDEXER) return true
     if (statusPayload && typeof statusPayload === 'object') {
         return Object.prototype.hasOwnProperty.call(statusPayload, 'node_catching_up')
     }
+    if (imageHasCatchUp === true) return true
     return versionAtLeast(version, CATCH_UP_WAIT_SINCE) && !versionAtLeast(version, PLATFORM_STREAM_BEFORE)
 }
 
@@ -221,6 +224,20 @@ async function probeServiceCapability(module, coin, network, { runner = defaultR
     return null
 }
 
+async function readImageCatchUpCapability(module, coin, network, { runner = defaultRunner, getModuleContainer } = {}) {
+    const folder = projectFolders[module]
+    if (!folder) return false
+    try {
+        const lookup = getModuleContainer || state.db.getModuleContainer.bind(state.db)
+        const containerId = await lookup(module, coin, network)
+        if (!containerId) return false
+        await runner('docker', ['exec', containerId, 'grep', '-rqs', 'node_catching_up', `/${folder}/src`])
+        return true
+    } catch {
+        return false
+    }
+}
+
 // The archive's claimed end height, or a detail naming the target its claimed
 // identity contradicts. Both come from the unsigned bootstrap.json, so a
 // mismatch only ever stops the comparison; it never refuses or retires anything.
@@ -250,6 +267,7 @@ async function readServiceWaits({ coin, network, module }, archiveHeight, chainI
     if (chainInfo.blocks >= archiveHeight || chainInfo.initialblockdownload !== true) return true
     const payload = await (deps.probeServiceCapability || probeServiceCapability)(module, coin, network, deps)
     let version = null
+    let imageHasCatchUp = false
     if (!payload) {
         try {
             const lookup = deps.getModuleContainer || state.db.getModuleContainer.bind(state.db)
@@ -257,8 +275,11 @@ async function readServiceWaits({ coin, network, module }, archiveHeight, chainI
             const readVersion = deps.getContainerModuleVersion || versionService.getContainerModuleVersion
             if (containerId) version = await readVersion(module, coin, network, containerId)
         } catch { /* unknown version reads as "does not wait" */ }
+        if (versionAtLeast(version, PLATFORM_STREAM_BEFORE)) {
+            imageHasCatchUp = await (deps.readImageCatchUpCapability || readImageCatchUpCapability)(module, coin, network, deps)
+        }
     }
-    return serviceWaitsOutCatchUp(module, { statusPayload: payload, version })
+    return serviceWaitsOutCatchUp(module, { statusPayload: payload, imageHasCatchUp, version })
 }
 // The whole assessment for one restore, never throwing: reads the archive
 // height, asks the node, asks the service, compares, prints the verdict
@@ -306,83 +327,6 @@ async function assessNodeTipForRestore({ coin, network, module, archivePath }, d
     return result
 }
 
-function movedPortTarget(environmentVariables, constants) {
-    const ticker = String(environmentVariables.INDEXER_COIN || '')
-    const network = String(environmentVariables.INDEXER_NETWORK || '')
-    const coin = Object.entries(constants.CoinTickerSymbol || {})
-        .find(([, value]) => String(value) === ticker)?.[0]
-    return coin && network ? { coin, network } : null
-}
-
-function configuredPortKeys(...fileContents) {
-    const keys = new Set()
-    for (const contents of fileContents) {
-        for (const line of String(contents || '').split(/\r?\n/)) {
-            const at = line.indexOf('=')
-            if (at > 0) keys.add(line.substring(0, at))
-        }
-    }
-    return keys
-}
-
-function createMovedPortClaim(baseClaimFreeHostPorts, deps = {}) {
-    return function claimFreeHostPortsWithFollowups(conflicts, portArgs, requested, published, claim) {
-        if (!claim || conflicts.length === 0) {
-            return baseClaimFreeHostPorts(conflicts, portArgs, requested, published, claim)
-        }
-
-        const constants = deps.constants || config
-        const target = movedPortTarget(claim.environmentVariables, constants)
-        const configDir = deps.configDir || constants.configDir
-        const configPath = target && configDir
-            ? path.resolve(configDir, `${target.coin}-${target.network}`)
-            : null
-        const readConfigFile = deps.readConfigFile || ((file) => {
-            try { return fs.readFileSync(file, 'utf8') } catch { return '' }
-        })
-        const explicitKeys = configuredPortKeys(
-            configPath ? readConfigFile(configPath) : '',
-            configPath ? readConfigFile(configPath + '.local') : '')
-        const ports = claim.registry?.[claim.module]?.docker?.ports || []
-        const originalConflicts = conflicts.slice()
-        const movable = conflicts.filter(({ hostPort }) => ports.some((entry) =>
-            hostPortClaim.isMovablePort(entry) && !explicitKeys.has(entry.host) &&
-            String(claim.environmentVariables[entry.host]) === hostPort))
-        const candidates = new Set(movable)
-        const before = new Map(ports.map(entry => [entry.host, claim.environmentVariables[entry.host]]))
-
-        baseClaimFreeHostPorts(movable, portArgs, requested, published, claim)
-        const unresolved = new Set(movable)
-        conflicts.splice(0, conflicts.length,
-            ...originalConflicts.filter(conflict => !candidates.has(conflict) || unresolved.has(conflict)))
-
-        const movedValues = {}
-        for (const entry of ports) {
-            if (before.get(entry.host) !== claim.environmentVariables[entry.host]) {
-                movedValues[entry.host] = claim.environmentVariables[entry.host]
-            }
-        }
-        if (target && Object.keys(movedValues).length > 0) {
-            const service = deps.configService || configService
-            service.upsertSidecarValues(configPath + '.local', movedValues)
-        }
-        return conflicts
-    }
-}
-
-function installMovedPortClaim(hostPortClaim, deps = {}) {
-    const current = hostPortClaim.claimFreeHostPorts
-    const base = current.baseClaimFreeHostPorts || current
-    if (!current.baseClaimFreeHostPorts) {
-        hostPortClaim.claimFreeHostPorts = createMovedPortClaim(base, deps)
-        hostPortClaim.claimFreeHostPorts.baseClaimFreeHostPorts = base
-    }
-    return hostPortClaim.claimFreeHostPorts
-}
-
-const hostPortClaim = require('./module_service/host_port_claim')
-installMovedPortClaim(hostPortClaim)
-
 module.exports = {
     VERDICT,
     NODE_CLI_ARGS,
@@ -392,6 +336,7 @@ module.exports = {
     serviceWaitsOutCatchUp,
     evaluateNodeTipAgainstArchive,
     probeServiceCapability,
+    readImageCatchUpCapability,
     assessNodeTipForRestore,
     // Exported for tests
     parseSemver,
