@@ -225,10 +225,13 @@ async function computeSha256(filePath) {
 
 async function computeStreamSha256(stream) {
     return new Promise((resolve, reject) => {
-        const hash   = crypto.createHash('sha256')
-        stream.on('data',  chunk => hash.update(chunk))
-        stream.on('end',   ()    => resolve(hash.digest('hex')))
-        stream.on('error', err   => reject(err))
+        const hash = crypto.createHash('sha256')
+        // Piping streams the bytes through the digest without holding chunks, and
+        // leaves the source open so a caller-owned descriptor is never closed here.
+        hash.on('finish', () => resolve(hash.digest('hex')))
+        hash.on('error',  reject)
+        stream.on('error', reject)
+        stream.pipe(hash)
     })
 }
 
