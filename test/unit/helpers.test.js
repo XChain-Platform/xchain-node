@@ -345,6 +345,20 @@ describe('utils/helpers', function () {
             expect(out).to.include('DECODER_PORT=8080')
         })
 
+        it('masks the rotation previous-key spelling', function () {
+            const out = redactSecrets('docker run -e HUB_API_KEY_PREVIOUS=fixture-old-key -e HUB_PORT=80')
+            expect(out).to.not.include('fixture-old-key')
+            expect(out).to.include('HUB_API_KEY_PREVIOUS=<redacted>')
+            expect(out).to.include('HUB_PORT=80')
+        })
+
+        it('masks the shared hub database secret spelling', function () {
+            const out = redactSecrets('docker run -e HUB_DB_SECRET_SHARED=fixture-shared-pw -e HUB_PORT=80')
+            expect(out).to.not.include('fixture-shared-pw')
+            expect(out).to.include('HUB_DB_SECRET_SHARED=<redacted>')
+            expect(out).to.include('HUB_PORT=80')
+        })
+
         it('masks credentials embedded in a git/remote URL', function () {
             const out = redactSecrets(
                 'Error cloning project: Command failed: git clone ' +

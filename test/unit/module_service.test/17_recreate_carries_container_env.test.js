@@ -202,6 +202,23 @@ function registerBuildAndUpKeylessCarryTest() {
     })
 }
 
+function registerBuildAndUpPreviousKeyCarryTest() {
+    it('does not carry a retired hub rotation key into the recreated container', async function () {
+        const stubs = makeStubs()
+        const seen = recordRecreate(stubs, { HUB_API_KEY_PREVIOUS: 'fixture-old', KEEP: 'old' })
+        const assertNoHubConsensusEnvDrift = sinon.stub().resolves([])
+        const ms = loadModuleService(stubs, undefined, {
+            './hub_consensus_env_guard': { assertNoHubConsensusEnvDrift }
+        })
+        await ms.buildAndUp('xchain-hub', null, null, 'old-container-id', false, null, { reuseImage: true })
+        const run = seen.find(call => call.args[0] === 'run')
+        expect(run.opts.env.HUB_API_KEY_PREVIOUS).to.equal(undefined)
+        expect(run.opts.env.KEEP).to.equal('old')
+        expect(assertNoHubConsensusEnvDrift.firstCall.args[1].carriedKeys)
+            .to.not.include('HUB_API_KEY_PREVIOUS')
+    })
+}
+
 function registerBuildAndUpRecreateEnvTests() {
     it('passes carried hub names to the consensus guard as provenance', async function () {
         const stubs = makeStubs()
@@ -272,6 +289,7 @@ function registerBuildAndUpFallbackTest() {
 moduleSuite('buildAndUp() recreate env carry', function () {
     registerBuildAndUpDrainRecreateTest()
     registerBuildAndUpKeylessCarryTest()
+    registerBuildAndUpPreviousKeyCarryTest()
     registerBuildAndUpRecreateEnvTests()
     registerBuildAndUpFallbackTest()
 })
