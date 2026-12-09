@@ -171,7 +171,10 @@ const BOOTSTRAP_BASE_URL     = process.env.XCHAIN_NODE_BOOTSTRAP_BASE_URL || "ht
 // runs inside the hub container, where this config does not exist, so the config
 // owns its source text: the generated file is written from this string and never
 // names the environment itself. The WIF is a non-enumerable getter so it is read
-// only when a signature is made and never appears in a dump of the view.
+// only when a signature is made and never appears in a dump of the view. The
+// per-coin encoder API keys follow the same rule; the DOGE one is the key this
+// signer presents, and the BTC and LTC ones are carried for signers that fund
+// those chains.
 const DOGE_SIGNER_ENV_SOURCE = [
     "const signerEnv = {",
     "    get network()   { return process.env.DOGE_NETWORK || ''; },",
@@ -181,7 +184,10 @@ const DOGE_SIGNER_ENV_SOURCE = [
     "    get maxPhaseFundingSats() { return process.env.DOGE_MAX_PHASE_FUNDING_SATS ?? '100000000'; },",
     "    get feePerKb()  { return process.env.DOGE_FEE_PER_KB ? Number(process.env.DOGE_FEE_PER_KB) : undefined; }",
     "};",
-    "Object.defineProperty(signerEnv, 'wif', { enumerable: false, get() { return process.env.DOGE_WIF || ''; } });"
+    "Object.defineProperty(signerEnv, 'wif', { enumerable: false, get() { return process.env.DOGE_WIF || ''; } });",
+    "for (const coin of ['BTC', 'LTC', 'DOGE']) {",
+    "    Object.defineProperty(signerEnv, coin.toLowerCase() + 'EncoderApiKey', { enumerable: false, get() { return process.env[coin + '_ENCODER_API_KEY'] || ''; } });",
+    "}"
 ].join('\n')
 
 module.exports = {
@@ -198,11 +204,14 @@ module.exports = {
     // so snapshotting it here would silently answer with whatever was set when
     // the process started and miss anything set since.
     get ALLOW_NO_COLOCATED_HUB_DB() { return process.env.ALLOW_NO_COLOCATED_HUB_DB },
+    get BTC_ENCODER_API_KEY() { return process.env.BTC_ENCODER_API_KEY },
     get BTC_INDEXER_API_URL() { return process.env.BTC_INDEXER_API_URL || "" },
     get CORS_ORIGIN() { return process.env.CORS_ORIGIN },
     get DOGE_ADDRESS() { return process.env.DOGE_ADDRESS },
+    get DOGE_ENCODER_API_KEY() { return process.env.DOGE_ENCODER_API_KEY },
     get DOGE_ENCODER_URL() { return process.env.DOGE_ENCODER_URL },
     get DOGE_PUBKEY_HEX() { return process.env.DOGE_PUBKEY_HEX },
+    get LTC_ENCODER_API_KEY() { return process.env.LTC_ENCODER_API_KEY },
     get ENCODER_RATE_LIMIT_RPM() { return process.env.ENCODER_RATE_LIMIT_RPM },
     get ENCODER_TRUST_PROXY() { return process.env.ENCODER_TRUST_PROXY },
     get EXPLORER_ACTION_PROOF_RATE_LIMIT_RPM() { return process.env.EXPLORER_ACTION_PROOF_RATE_LIMIT_RPM },
