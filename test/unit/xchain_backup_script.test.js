@@ -89,8 +89,12 @@ function listFiles(root, relative = '') {
   })
 }
 
-function run(mode) {
+function run(mode, { env = {}, seed } = {}) {
   const t = setup()
+  if (seed) {
+    fs.mkdirSync(t.stage, { recursive: true })
+    seed(t.stage)
+  }
   const r = spawnSync('bash', [SCRIPT], {
     encoding: 'utf8',
     env: {
@@ -102,6 +106,7 @@ function run(mode) {
       XCHAIN_BACKUP_STAGE: t.stage,
       XCHAIN_BACKUP_HOST: 'x@backup.invalid',
       XCHAIN_BACKUP_PATH: '/nonexistent',
+      ...env,
     },
   })
   const files = fs.existsSync(t.stage) ? fs.readdirSync(t.stage) : []
@@ -195,5 +200,28 @@ describe('xchain-backup.sh fail-closed', function () {
     expect(r.status).to.equal(0)
     expect(r.stdout).to.contain('no XChain_* databases')
     expect(files).to.have.length(0)
+  })
+})
+
+describe('xchain-backup.sh retention', function () {
+  for (const keep of ['0', 'abc', '18446744073709551615', '18446744073709551616']) {
+    it(`refuses XCHAIN_BACKUP_KEEP=${keep} before touching backups`, function () {
+      const seeded = ['XChain_A.20260101T000000Z.sql.gz', 'XChain_A.20260102T000000Z.sql.gz']
+      const { r, files, calls } = run('ok', {
+        env: { XCHAIN_BACKUP_KEEP: keep },
+        seed: stage => seeded.forEach(name => fs.writeFileSync(path.join(stage, name), 'saved'))
+      })
+      expect(r.status).to.not.equal(0)
+      expect(r.stderr).to.include('XCHAIN_BACKUP_KEEP')
+      expect(r.stdout).to.not.include('backup complete')
+      expect(calls).to.equal('')
+      expect(files.sort()).to.deep.equal(seeded)
+    })
+  }
+
+  it('uses the default retention depth of seven', function () {
+    const { r, calls } = run('ok')
+    expect(r.status).to.equal(0)
+    expect(calls).to.include('tail -n +8')
   })
 })
