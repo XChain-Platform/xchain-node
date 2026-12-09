@@ -120,7 +120,9 @@ for (const [name, value] of [['DOGE_NETWORK', signerEnv.network], ['DOGE_WIF', s
     if (!value) throw new Error('doge-signer: ' + name + ' is not set in ' + path.join(__dirname, '.env'));
 }
 
-const sdk = new XChainSDK({ network: signerEnv.network, encoderUrl: signerEnv.encoderUrl });
+const sdkOptions = { network: signerEnv.network, encoderUrl: signerEnv.encoderUrl };
+if (signerEnv.dogeEncoderApiKey) sdkOptions.encoderApiKey = signerEnv.dogeEncoderApiKey;
+const sdk = new XChainSDK(sdkOptions);
 const network = getNetwork(signerEnv.network);
 
 function reconcileIntent(label) {
@@ -252,6 +254,13 @@ module.exports = {
 };
 `
 
+// One encoder API key line per coin the host env carries a key for, so a keyed
+// encoder accepts the signer. An unset key writes no line.
+function encoderKeyLines() {
+    const keys = { BTC: config.BTC_ENCODER_API_KEY, LTC: config.LTC_ENCODER_API_KEY, DOGE: config.DOGE_ENCODER_API_KEY }
+    return Object.entries(keys).filter(([, value]) => value).map(([coin, value]) => coin + '_ENCODER_API_KEY=' + value)
+}
+
 function writeSignerDir(network, doge) {
     if (!fs.existsSync(SIGNER_DIR)) fs.mkdirSync(SIGNER_DIR, { recursive: true })
     ensureSignerModulesMountpoint()
@@ -265,6 +274,7 @@ function writeSignerDir(network, doge) {
         'DOGE_ADDRESS=' + doge.address,
         'DOGE_ENCODER_URL=' + (config.DOGE_ENCODER_URL || (PUBLIC_ENCODER_BASE + coins.dogeCoin)),
         'DOGE_WIF=' + doge.wif,
+        ...encoderKeyLines(),
         ''
     ].join('\n')
     fs.writeFileSync(SIGNER_ENV_FILE, env, { mode: 0o600 })
