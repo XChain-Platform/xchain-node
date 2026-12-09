@@ -109,4 +109,25 @@ function registerDriftTests() {
 describe('raised live-network confirmation depths', function () {
     registerScopeTests()
     registerDriftTests()
+
+    it('guards only CHECKPOINT_CONFIRMATIONS values above the live floor', function () {
+        for (const network of ['mainnet', 'testnet']) {
+            expect(isConsensusEnvKeyHonoredOn('CHECKPOINT_CONFIRMATIONS', network, 7)).to.equal(true)
+            for (const value of [6, 5, '0', 'abc']) {
+                expect(isConsensusEnvKeyHonoredOn('CHECKPOINT_CONFIRMATIONS', network, value)).to.equal(false)
+            }
+            const live = { HUB_NETWORK: network, CHECKPOINT_CONFIRMATIONS: '12' }
+            expect(findHubConsensusEnvDrift({ HUB_NETWORK: network }, live))
+                .to.deep.equal([{ key: 'CHECKPOINT_CONFIRMATIONS' }])
+        }
+        expect(isConsensusEnvKeyHonoredOn('CHECKPOINT_CONFIRMATIONS', '', 20)).to.equal(false)
+    })
+
+    it('reports a supplied raised checkpoint depth on live networks', function () {
+        const state = describeConsensusEnvSupply({
+            HUB_NETWORK: 'mainnet', CHECKPOINT_CONFIRMATIONS: '12'
+        })
+        expect(state.supplied).to.include('CHECKPOINT_CONFIRMATIONS')
+        expect(state.defaulted).to.not.include('CHECKPOINT_CONFIRMATIONS')
+    })
 })
