@@ -55,6 +55,7 @@
 
 const { execFile } = require('child_process')
 const { promisify } = require('util')
+const fs = require('fs')
 const execFileAsync = promisify(execFile)
 
 const { XChainService, NODE_MODULE_NAME } = require('../config')
@@ -65,9 +66,18 @@ const config = require('../config');
 const { sleep } = require('../utils/helpers')
 const configService = require('./config_service')
 const state = require('../state'), versionService = require('./version_service')
-require('./bootstrap_node_tip_guard/moved_port_claim')
+const { installMovedPortClaim } = require('./bootstrap_node_tip_guard/moved_port_claim')
+const hostPortClaim = require('./module_service/host_port_claim')
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
+
+installMovedPortClaim(hostPortClaim, {
+    constants: config,
+    configService,
+    readConfigFile: file => {
+        try { return fs.readFileSync(file, 'utf8') } catch { return '' }
+    }
+})
 
 // How each coin image's CLI reaches its daemon. Mirrors the HEALTHCHECK line
 // in crypto_nodes/<coin>/Dockerfile, which is the same call and the proof the
