@@ -274,14 +274,34 @@ async function confirmHubCheckpointReset(stacks, tables, deps) {
 }
 
 async function rebuildCheckpointTables(stacks, tables, deps) {
+    const plan = []
     for (const stack of stacks) {
         for (const database of stack.hubDatabases) {
-            for (const table of tables.hub) await databaseTool(stack, REBUILD_TABLE, database, table, deps)
+            for (const table of tables.hub) plan.push({ stack, database, table })
         }
     }
     for (const stack of stacks) {
         for (const { database, table } of stack.mirrorTables) {
-            await databaseTool(stack, REBUILD_TABLE, database, table, deps)
+            plan.push({ stack, database, table })
+        }
+    }
+
+    const rebuilt = []
+    for (let index = 0; index < plan.length; index++) {
+        const target = plan[index]
+        const label = `${target.database}.${target.table}`
+        try {
+            await databaseTool(target.stack, REBUILD_TABLE, target.database, target.table, deps)
+            rebuilt.push(label)
+        } catch (err) {
+            const detail = String((err && (err.stderr || err.message)) || err).trim()
+            const notRebuilt = plan.slice(index + 1).map(item => `${item.database}.${item.table}`)
+            throw new Error(
+                `reset hub-checkpoints: rebuilding ${label} failed (${detail || 'database command failed'}); ` +
+                `its state is unknown. Already rebuilt: ${rebuilt.join(', ') || 'none'}. ` +
+                `Not rebuilt: ${notRebuilt.join(', ') || 'none'}`,
+                { cause: err }
+            )
         }
     }
 }
@@ -313,7 +333,10 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
         return leaveTargetsDown(err, hubs.concat(mirrors), targets, deps)
     }
     await startContainers(hubs.concat(mirrors), restartFailures, deps)
-    await deps.statusChanged()
+    if (restartFailures.length > 0) {
+        console.log(`  STILL DOWN, start by hand: ${restartFailures.join(', ')}`)
+    }
+    await refreshStatus(deps)
     if (restartFailures.length) throw new Error('Services failed to restart: ' + restartFailures.join(', '))
     return true
 }

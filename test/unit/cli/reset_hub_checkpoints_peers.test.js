@@ -50,10 +50,14 @@ function harness(probe = null, options = {}) {
         }
         const target = database + '.' + table
         rebuilt.push(target)
-        if (target === options.failRebuild) throw new Error('rebuild refused')
+        if (target === options.failRebuild) {
+            throw Object.assign(new Error('rebuild refused'), { stderr: 'ERROR 1030: simulated' })
+        }
         return { stdout: '' }
     })
-    const statusChanged = sinon.stub().resolves()
+    const statusChanged = options.statusError
+        ? sinon.stub().rejects(new Error(options.statusError))
+        : sinon.stub().resolves()
     const dependencies = {
         NODE_PREFIX: 'rail', HUB_MODULE_NAME: 'xchain-hub', INDEXER_MODULE_NAME: 'xchain-indexer', EXTERNAL_DB: false, execFileAsync,
         stopContainer: async (id) => {
@@ -185,6 +189,9 @@ describe('CLI reset hub-checkpoints: recovery failure safety', function () {
         expect(state.rebuilt).to.deep.equal([])
         expect(state.statusChanged.calledOnce).to.equal(true)
     })
+})
+
+describe('CLI reset hub-checkpoints: recovery failure safety', function () {
 
     it('reports mirror rollback failures instead of discarding them', async function () {
         const state = harness(null, {
@@ -201,6 +208,24 @@ describe('CLI reset hub-checkpoints: recovery failure safety', function () {
             log.restore()
         }
         expect(state.rebuilt).to.deep.equal([])
+        expect(state.statusChanged.calledOnce).to.equal(true)
+    })
+
+    it('keeps restart failures visible when status refresh also fails', async function () {
+        const state = harness(null, {
+            failStart: 'rail-xchain-hub-b-id', statusError: 'status down'
+        })
+        let failure = null
+        let output = ''
+        const log = sinon.stub(console, 'log')
+        try { await resetHubCheckpoints(true, state.dependencies) } catch (err) { failure = err }
+        finally {
+            output = log.args.flat().join('\n')
+            log.restore()
+        }
+        expect(failure && failure.message).to.include('Services failed to restart: rail-xchain-hub-b')
+        expect(output).to.include('STILL DOWN, start by hand: rail-xchain-hub-b (start refused)')
+        expect(output).to.include('WARNING: could not refresh service status (status down)')
         expect(state.statusChanged.calledOnce).to.equal(true)
     })
 })
@@ -221,13 +246,27 @@ describe('rebuild failure leaves the quorum down', function () {
             output = log.args.flat().join('\n')
             log.restore()
         }
-        expect(failure && failure.message).to.include('rebuild refused')
+        expect(failure && failure.message).to.include('ERROR 1030: simulated')
+        expect(failure && failure.message).to.include('Hub_B.state_checkpoints')
+        expect(failure && failure.message).to.include(
+            'Already rebuilt: Hub_A.state_checkpoints, Hub_A.snapshot_checkpoints, Hub_A.anchor_published_checkpoints')
+        expect(failure && failure.message).to.include('its state is unknown')
+        expect(failure && failure.message).to.include('Not rebuilt: Hub_B.snapshot_checkpoints')
+        expect(failure && failure.message).to.include('Hub_C.state_checkpoints')
+        expect(failure && failure.message).to.include('Doge_Indexer.state_checkpoints')
         expect(failure.stoppedServices).to.have.members(targetIds.map(id => id.replace(/-id$/, '')))
         expect(output).to.include('Target services already down: (none)')
         expect(output).to.include('Start these by hand only after rerunning reset hub-checkpoints to completion')
         expect(state.events.filter(event => event.startsWith('start:'))).to.deep.equal([])
         expect(state.statusChanged.calledOnce).to.equal(true)
     })
+})
+
+describe('rebuild failure leaves the quorum down', function () {
+    const targetIds = [
+        'rail-xchain-hub-id', 'rail-xchain-hub-b-id', 'rail-xchain-hub-c-id',
+        'rail-dogecoin-regtest-xchain-indexer-id', 'rail-xchain-explorer-id'
+    ]
 
     it('names every target for manual start when all targets were already down', async function () {
         const states = Object.fromEntries(targetIds.map(id => [id, 'exited']))

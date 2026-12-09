@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Installer-created keyless hubs and regtest miners publish their HTTP APIs on loopback while keyed and explicitly configured services retain their operator-selected bindings.
 
 ### Fixed
+- Checkpoint reset reports ordered rebuild progress and preserves restart failures even when the final status refresh also fails.
 - The deployment drift guard accepts live-network checkpoint confirmation depths above the default while retaining validation for invalid settings.
 - Bootstrap tip guards probe ambiguous 1.x nodes for the required catching-up capability and fail closed when it cannot be established.
 
