@@ -122,6 +122,20 @@ function registerSharedWorkflowChecks() {
     })
 }
 
+// The installer publishes every regtest miner on 127.0.0.1 only, so the gateway
+// address that serves the other BTC services refuses the miner's port; the e2e
+// container reaches it by container name over the bitcoin network instead.
+function registerMinerRouteCheck(coin, env) {
+    it('routes the e2e container to the bitcoin miner by container name', function () {
+        const { dir } = runStep(steps.ports, env)
+        const own = parseConfigFile(path.join(dir, 'config', coin + '-regtest'))
+        const btc = parseConfigFile(path.join(dir, 'config', 'bitcoin-regtest'))
+        expect(own.BTC_REGTEST_MINER_URL).to.equal('xchain-node-bitcoin-regtest-xchain-regtest-miner')
+        expect(own.BTC_REGTEST_MINER_API_PORT).to.equal('3005')
+        expect(btc).to.not.have.property('BTC_REGTEST_MINER_URL')
+    })
+}
+
 function registerCoinLegChecks(coin) {
     describe(coin + ' leg', function () {
         const env = { COIN: coin, STACK_REF: 'release/vX.Y.Z', XCHAIN_NODE_EXTERNAL_DB_HOST: '172.17.0.1' }
@@ -133,7 +147,8 @@ function registerCoinLegChecks(coin) {
             for (const [key, port] of Object.entries(CHAIN_RAIL_DEFAULT_PORTS[coin])) expect(own[key], coin + ' ' + key).to.equal(String(port))
             for (const [key, port] of Object.entries(CHAIN_RAIL_DEFAULT_PORTS.bitcoin)) expect(btc[key], 'bitcoin ' + key).to.equal(String(port))
             // Same host block twice would collide at the second install's port check.
-            expect(new Set([...Object.values(own), ...Object.values(btc)].filter(v => /^\d+$/.test(v))).size).to.equal(12)
+            const blockKeys = Object.keys(CHAIN_RAIL_DEFAULT_PORTS.bitcoin)
+            expect(new Set([...blockKeys.map(k => own[k]), ...blockKeys.map(k => btc[k])]).size).to.equal(12)
         })
 
         it('routes the e2e container to the bitcoin rail through the docker bridge gateway', function () {
@@ -144,6 +159,8 @@ function registerCoinLegChecks(coin) {
             // The bitcoin stack's own containers need no such route.
             expect(btc).to.not.have.property('BTC_SERVICE_HOST')
         })
+
+        registerMinerRouteCheck(coin, env)
 
         it('routes the coin indexer to the bitcoin indexer for the bridge escrow proof', function () {
             // The destination indexer fetches the escrow proof from the origin

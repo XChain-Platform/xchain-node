@@ -50,6 +50,11 @@ function configureDependencies(dependencies) {
  * hosts are out of scope by construction: their indexer URLs are real
  * hostnames, not container names, and docker networks do not span hosts.
  *
+ * The e2e suite container joins the same way. The installer publishes each
+ * regtest miner on the host loopback only, so a non-BTC leg cannot reach the
+ * BTC gas rail's miner through the host gateway; it reaches it by container
+ * name over the BTC network instead.
+ *
  * @param {string} module
  * @param {string|null} coin
  * @param {string|null} network
@@ -57,7 +62,7 @@ function configureDependencies(dependencies) {
  * @returns {string[]} docker network names to join, sorted
  */
 function crossChainNetworksFor(module, coin, network, installedCoinsAndNetworks) {
-    if (module !== XChainService.XCHAIN_INDEXER) return []
+    if (module !== XChainService.XCHAIN_INDEXER && module !== XChainService.XCHAIN_E2E_TEST) return []
     if (!coin || !network) return []
     const networks = []
     for (const siblingCoin in (installedCoinsAndNetworks || {})) {
