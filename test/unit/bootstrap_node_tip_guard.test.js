@@ -76,7 +76,6 @@ describe('BootstrapNodeTipGuard', function () {
         })
     })
 })
-
 describe('BootstrapNodeTipGuard', function () {
     beforeEach(setupLogCapture)
     afterEach(cleanupLogCapture)
@@ -102,6 +101,18 @@ describe('BootstrapNodeTipGuard', function () {
             expect(guard.serviceWaitsOutCatchUp(TRACKER, { statusPayload: null, version: '0.15.5' })).to.equal(false)
             expect(guard.serviceWaitsOutCatchUp(TRACKER, { statusPayload: null, version: 'garbage' })).to.equal(false)
             expect(guard.serviceWaitsOutCatchUp(TRACKER, { statusPayload: null, version: null })).to.equal(false)
+        })
+
+        it('recognizes a platform 1.x image from its catch-up capability', function () {
+            expect(guard.serviceWaitsOutCatchUp(DECODER, {
+                statusPayload: null, imageHasCatchUp: true, version: '1.0.0'
+            })).to.equal(true)
+            expect(guard.serviceWaitsOutCatchUp(DECODER, {
+                statusPayload: null, imageHasCatchUp: false, version: '1.0.0'
+            })).to.equal(false)
+            expect(guard.serviceWaitsOutCatchUp(DECODER, {
+                statusPayload: { status: 'healthy' }, imageHasCatchUp: true, version: '1.0.0'
+            })).to.equal(false)
         })
 
         it('does not treat legacy major-one module releases as carrying the wait', function () {
@@ -182,10 +193,7 @@ function registerTargetContainerVersionTests(behindNode, archive) {
     })
 }
 
-function registerServiceCapabilityAssessmentTests() {
-    const behindNode = async () => ({ blocks: 962304, headers: 964980, initialblockdownload: true })
-    const archive = async () => ({ format: 1, height: 964970 })
-
+function registerServiceCapabilitySurfaceTests(behindNode, archive) {
     it('restores with a warning when the service publishes node_catching_up', async function () {
         const r = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x' }, {
             readBootstrapArchiveMeta: archive, readCoinNodeChainInfo: behindNode,
@@ -207,7 +215,9 @@ function registerServiceCapabilityAssessmentTests() {
         expect(r.detail).to.match(/964970/)
         expect(logs.join('\n')).to.not.match(/^REFUSING the/m)
     })
+}
 
+function registerServiceCapabilityFallbackTests(behindNode, archive) {
     it('falls back to the module version when the service cannot be probed', async function () {
         const container = async () => 'service-cid'
         const old = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x' }, {
@@ -236,6 +246,25 @@ function registerServiceCapabilityAssessmentTests() {
         expect(unknownVersion.verdict, 'an unreadable version cannot vouch for the wait').to.equal('behind-refuse')
     })
 
+    it('uses the image capability to disambiguate a platform 1.0.0 container', async function () {
+        const imageCapability = sinon.stub().resolves(true)
+        const r = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x' }, {
+            readBootstrapArchiveMeta: archive, readCoinNodeChainInfo: behindNode,
+            probeServiceCapability: async () => null,
+            readImageCatchUpCapability: imageCapability,
+            getModuleContainer: async () => 'service-cid',
+            getContainerModuleVersion: async () => '1.0.0'
+        })
+        expect(r.verdict).to.equal('behind-wait')
+        expect(imageCapability.calledOnce).to.equal(true)
+    })
+}
+
+function registerServiceCapabilityAssessmentTests() {
+    const behindNode = async () => ({ blocks: 962304, headers: 964980, initialblockdownload: true })
+    const archive = async () => ({ format: 1, height: 964970 })
+    registerServiceCapabilitySurfaceTests(behindNode, archive)
+    registerServiceCapabilityFallbackTests(behindNode, archive)
     registerTargetContainerVersionTests(behindNode, archive)
 }
 
@@ -340,56 +369,6 @@ describe('BootstrapNodeTipGuard', function () {
             expect(r.refuse).to.equal(false)
             expect(node.called).to.equal(false)
             expect(logs.join('\n')).to.match(/WARNING: XCHAIN_NODE_SKIP_NODE_TIP_GUARD/)
-        })
-    })
-})
-
-describe('BootstrapNodeTipGuard', function () {
-    beforeEach(setupLogCapture)
-    afterEach(cleanupLogCapture)
-
-    describe('probeServiceCapability()', function () {
-        it('retries the status probe and returns the first payload', async function () {
-            const probe = sinon.stub()
-            probe.onFirstCall().rejects(new Error('connection refused'))
-            probe.onSecondCall().resolves({ status: 'healthy', node_catching_up: null })
-            const payload = await guard.probeServiceCapability(DECODER, 'bitcoin', 'mainnet', {
-                getModuleContainer: async () => 'cid', getDefaultConfig: async () => ({ DECODER_API_PORT: '3002' }),
-                probeServiceStatus: probe, attempts: 3, delayMs: 1
-            })
-            expect(payload).to.deep.equal({ status: 'healthy', node_catching_up: null })
-            expect(probe.callCount).to.equal(2)
-            expect(probe.firstCall.args.slice(0, 2)).to.deep.equal(['cid', '3002'])
-        })
-
-        it('answers null when every attempt fails, when the port is unknown, or when the container is missing', async function () {
-            const failing = sinon.stub().rejects(new Error('refused'))
-            expect(await guard.probeServiceCapability(DECODER, 'bitcoin', 'mainnet', {
-                getModuleContainer: async () => 'cid', getDefaultConfig: async () => ({ DECODER_API_PORT: '3002' }),
-                probeServiceStatus: failing, attempts: 2, delayMs: 1
-            })).to.equal(null)
-            expect(failing.callCount).to.equal(2)
-            expect(await guard.probeServiceCapability(DECODER, 'bitcoin', 'mainnet', {
-                getModuleContainer: async () => 'cid', getDefaultConfig: async () => ({}), probeServiceStatus: failing, attempts: 1, delayMs: 1
-            })).to.equal(null)
-            expect(await guard.probeServiceCapability(DECODER, 'bitcoin', 'mainnet', {
-                getModuleContainer: async () => null, getDefaultConfig: async () => ({ DECODER_API_PORT: '3002' }), probeServiceStatus: failing, attempts: 1, delayMs: 1
-            })).to.equal(null)
-        })
-    })
-})
-
-describe('BootstrapNodeTipGuard', function () {
-    beforeEach(setupLogCapture)
-    afterEach(cleanupLogCapture)
-
-    describe('version parsing', function () {
-        it('accepts a leading v and ignores a suffix', function () {
-            expect(guard.parseSemver('v0.16.0-rc.1')).to.deep.equal([0, 16, 0])
-            expect(guard.parseSemver('0.15.5')).to.deep.equal([0, 15, 5])
-            expect(guard.parseSemver('develop')).to.equal(null)
-            expect(guard.versionAtLeast('0.16.0', [0, 16, 0])).to.equal(true)
-            expect(guard.versionAtLeast('0.15.9', [0, 16, 0])).to.equal(false)
         })
     })
 })

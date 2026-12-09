@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Installer-created keyless hubs and regtest miners publish their HTTP APIs on loopback while keyed and explicitly configured services retain their operator-selected bindings.
 
+### Fixed
+- Bootstrap tip guards probe ambiguous 1.x nodes for the required catching-up capability and fail closed when it cannot be established.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added
