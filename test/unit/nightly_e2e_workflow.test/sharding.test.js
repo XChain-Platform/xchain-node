@@ -122,10 +122,10 @@ function registerWorkflowChecks() {
             expect(doc.jobs['e2e-shard'].strategy.matrix).to.have.keys('coin', 'shard')
         })
 
-        it('plans six shards per coin, for 18 concurrent runners across the full matrix', function () {
+        it('plans ten shards per coin, for 30 concurrent runners across the full matrix', function () {
             const shardsPerCoin = Number(doc.jobs.plan.env.E2E_SHARDS)
-            expect(shardsPerCoin).to.equal(6)
-            expect(shardsPerCoin * 3).to.equal(18)
+            expect(shardsPerCoin).to.equal(10)
+            expect(shardsPerCoin * 3).to.equal(30)
         })
 
         it('runs the aggregate after the shards even when one failed, and fails it per coin', function () {
