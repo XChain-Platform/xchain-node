@@ -1,8 +1,8 @@
 {
-  "_note": "Per-group action-suite wall time in seconds, measured on the bitcoin leg of run 35605562229 (test durations per top-level describe, scaled up to the 11626 s the action step took so hook time is spread proportionally). Groups that ran no timed test there carry a 30 s floor, or an estimate where the suite runs only on the validator-mode legs. Only the BALANCE of the shards depends on these numbers: a group missing here is still scheduled, at default_weight_s, so a new suite can never be dropped from the gate.",
+  "_note": "Per-group action-suite wall time in seconds, measured on the bitcoin leg of run 35605562229 (test durations per top-level describe, scaled up to the 11626 s the action step took so hook time is spread proportionally). Groups that ran no timed test there carry a 30 s floor, or an estimate where the suite runs only on the validator-mode legs. Only the BALANCE of the shards depends on these numbers: a group missing here is still scheduled, at default_weight_s, so a new suite can never be dropped from the gate. security_performance_weight_s is shard 1's preload, sized to the litecoin leg, where the security call alone takes ~20 minutes because it bridges its own gas in; it must stay under the mean shard load or the plan fails with an empty shard 1.",
   "source_run": 35605562229,
   "default_weight_s": 90,
-  "security_performance_weight_s": 420,
+  "security_performance_weight_s": 1200,
   "weights": {
     "address": 30,
     "address_id_reorg_deterministic": 101,
