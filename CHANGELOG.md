@@ -8,15 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
-- Bootstrap archives use a unique signed manifest, preserve verified bytes through restore, and derive database height and halt state from the shipped MariaDB dump.
+- Bootstrap archives use a unique signed manifest, keep verified bytes through restore, and derive database height and halt state from the shipped MariaDB dump.
 - Validator stake plans, including dry runs, validate SDK KEY_PROOF support and local proof signing before broadcast.
 - Backup retention accepts only decimal values from 1 through 99999 before any local or remote side effect.
-- Installer-created keyless hubs and regtest miners publish their HTTP APIs on loopback while keyed and explicitly configured services retain their operator-selected bindings.
+- Installer-created keyless hubs and regtest miners bind HTTP APIs to loopback, while keyed and explicitly configured services keep operator-selected bindings.
 
 ### Fixed
 - Checkpoint reset reports ordered rebuild progress and preserves restart failures even when the final status refresh also fails.
 - The deployment drift guard accepts live-network checkpoint confirmation depths above the default while retaining validation for invalid settings.
-- Bootstrap tip guards probe ambiguous 1.x nodes for the required catching-up capability and fail closed when it cannot be established.
+- Bootstrap tip guards probe ambiguous version 1 nodes for the required catching-up capability and fail closed when it cannot be established.
 
 ## [1.0.1] - 2026-12-06
 
