@@ -66,6 +66,7 @@ function loadModuleService(validatorService) {
             createModuleTmpDir: () => {},
             getDockerContainerImageName: () => 'x',
             getUtxoTrackerVolumeName: (coin, net) => `xchain-utxo-tracker-${coin}-${net}-data`,
+            getHubDataVolumeName: () => 'xchain-node-hub-data',
             getDockerNetwork: () => 'xchain-node',
             getDefaultConfig: async () => ({}),
             validatePort: () => true
@@ -222,15 +223,14 @@ describe('SERVICE_REGISTRY', function () {
             expect(r.ulimitArgs).to.deep.equal(['--ulimit', 'nofile=2048:2048'])
         })
 
-        it('hub: singleton, unconditional single port, no static volumes when unconfigured', function () {
+        it('hub: singleton, unconditional single port, persistent data volume when unconfigured', function () {
             const signerLookup = sinon.spy(validatorFixtureService, 'getSignerMountDir')
             const r = ms.buildModuleDockerArgs(HUB_MODULE_NAME, ENV, 'bitcoin', 'mainnet')
             expect(r.singleton).to.equal(true)
             expect(r.portArgs).to.deep.equal(['-p', '10000:10000'])
             expect(validatorFixtureService.VALIDATOR_DIR).to.equal(path.join(validatorFixtureDir, 'validator'))
             expect(signerLookup.calledOnce).to.equal(true)
-            // No HUB_CAPABILITY_CONFIG in env and no signer in the fixture means no volumes.
-            expect(r.volumeArgs).to.deep.equal([])
+            expect(r.volumeArgs).to.deep.equal(['-v', 'xchain-node-hub-data:/XChainHub/data'])
         })
 
         it('hub: the P2P_PORT row is non-always, so it publishes in validator mode only', function () {
@@ -257,7 +257,8 @@ describe('SERVICE_REGISTRY', function () {
         it('hub: mounts the capability config DIRECTORY (ro) when HUB_CAPABILITY_CONFIG is present', function () {
             const ms2 = proxyquire('../../src/services/module_service', {
                 './config_service': {
-                    getUtxoTrackerVolumeName: () => 'v', getModuleDir: (m) => '/m/' + m,
+                    getUtxoTrackerVolumeName: () => 'v', getHubDataVolumeName: () => 'xchain-node-hub-data',
+                    getModuleDir: (m) => '/m/' + m,
                     checkIfModuleExists: () => true, moduleDirExists: () => false,
                     getDockerContainerImageName: () => 'x', getDockerNetwork: () => 'n',
                     getDefaultConfig: async () => ({}), validatePort: () => true
@@ -274,7 +275,10 @@ describe('SERVICE_REGISTRY', function () {
                 './database_service': { setDatabaseParameters: async () => {}, setHubDatabaseParameters: async () => {} }
             })
             const r = ms2.buildModuleDockerArgs(HUB_MODULE_NAME, { HUB_PORT: 10000, HUB_CAPABILITY_CONFIG: '/validator/capabilities.json' }, '', '')
-            expect(r.volumeArgs).to.deep.equal(['-v', '/host/validator/hub-caps:/validator:ro'])
+            expect(r.volumeArgs).to.deep.equal([
+                '-v', 'xchain-node-hub-data:/XChainHub/data',
+                '-v', '/host/validator/hub-caps:/validator:ro'
+            ])
             // No mount arg may end in a file name: that is the shape that breaks docker cp.
             expect(r.volumeArgs.some(a => /capabilities\.json:/.test(a))).to.be.false
         })
@@ -289,7 +293,8 @@ describe('SERVICE_REGISTRY', function () {
         it('hub: mounts the generated DOGE signer (ro) with this package\'s node_modules beside it', function () {
             const ms2 = proxyquire('../../src/services/module_service', {
                 './config_service': {
-                    getUtxoTrackerVolumeName: () => 'v', getModuleDir: (m) => '/m/' + m,
+                    getUtxoTrackerVolumeName: () => 'v', getHubDataVolumeName: () => 'xchain-node-hub-data',
+                    getModuleDir: (m) => '/m/' + m,
                     checkIfModuleExists: () => true, moduleDirExists: () => false,
                     getDockerContainerImageName: () => 'x', getDockerNetwork: () => 'n',
                     getDefaultConfig: async () => ({}), validatePort: () => true
@@ -308,6 +313,7 @@ describe('SERVICE_REGISTRY', function () {
             const r = ms2.buildModuleDockerArgs(HUB_MODULE_NAME, { HUB_PORT: 10000, HUB_CAPABILITY_CONFIG: '/validator/capabilities.json' }, '', '')
             const nodeModules = path.join(__dirname, '../../node_modules')
             expect(r.volumeArgs).to.deep.equal([
+                '-v', 'xchain-node-hub-data:/XChainHub/data',
                 '-v', '/host/validator/hub-caps:/validator:ro',
                 '-v', '/host/validator/signer:/XChainHub/operator-signer:ro',
                 '-v', nodeModules + ':/XChainHub/operator-signer/node_modules:ro'
@@ -326,7 +332,8 @@ describe('SERVICE_REGISTRY', function () {
         it('hub: a mount refusal from ValidatorService fails the build instead of silently dropping the config', function () {
             const ms2 = proxyquire('../../src/services/module_service', {
                 './config_service': {
-                    getUtxoTrackerVolumeName: () => 'v', getModuleDir: (m) => '/m/' + m,
+                    getUtxoTrackerVolumeName: () => 'v', getHubDataVolumeName: () => 'xchain-node-hub-data',
+                    getModuleDir: (m) => '/m/' + m,
                     checkIfModuleExists: () => true, moduleDirExists: () => false,
                     getDockerContainerImageName: () => 'x', getDockerNetwork: () => 'n',
                     getDefaultConfig: async () => ({}), validatePort: () => true

@@ -64,7 +64,7 @@ const {
 } = paths
 const {
     getDockerContainerImageNamePrefix, getDockerContainerImageName,
-    getUtxoTrackerVolumeName, getDockerNetwork, getModuleDatabaseName,
+    getUtxoTrackerVolumeName, getHubDataVolumeName, getDockerNetwork, getModuleDatabaseName,
     applyPrefixedModuleDbUsers
 } = naming
 
@@ -170,6 +170,9 @@ async function getDefaultConfig(module, coin, network) {
         defaultConfig["HUB_DB_PASS"] = await database.getOrCreateHubDbPass()
     }
     database.mergeDefaults(defaultConfig, defaultValues)
+    if (networks.isAutoDeclaredKeylessHubAccess(defaultValues)) {
+        networks.markAutoDeclaredKeylessHubAccess(defaultConfig)
+    }
     if (EXTERNAL_DB) {
         const externalConfig = await peers.databaseService.getExternalDbConfig()
         database.applyExternalDatabase(defaultConfig, externalConfig)
@@ -190,6 +193,7 @@ module.exports = {
     getDockerContainerImageNamePrefix,
     getDockerContainerImageName,
     getUtxoTrackerVolumeName,
+    getHubDataVolumeName,
     getDockerNetwork,
     getModuleDatabaseName,
     validatePort,
@@ -200,6 +204,7 @@ module.exports = {
     ensureHubApiKey,
     applyHubApiKeyFromSidecar,
     readHubApiKey,
+    getRegisteredCoinStacks: networks.getRegisteredCoinStacks,
     filterCommandParameters,
     resolveArgs
 }

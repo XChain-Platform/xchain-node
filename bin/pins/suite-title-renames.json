@@ -240,6 +240,12 @@
     },
     "test/unit/validator_stake_service.test/stake_free_key_check.test.js": {
       "ValidatorStakeService free-key check refuses a withdrawn key on mainnet, where the gate is not armed": "ValidatorStakeService free-key check stakes again on mainnet once the withdrawn key has cooled down, the gate being armed from genesis"
+    },
+    "test/unit/nightly_e2e_workflow.test/sharding.test.js": {
+      "nightly-e2e.yml action-suite sharding the workflow plans six shards per coin, for 18 concurrent runners across the full matrix": "nightly-e2e.yml action-suite sharding the workflow plans ten shards per coin, for 30 concurrent runners across the full matrix"
+    },
+    "test/unit/cross_chain_networks.test.js": {
+      "crossChainNetworksFor applies to the indexer only: every other module gets no extra networks": "crossChainNetworksFor applies to the indexer and the e2e suite only: every other module gets no extra networks"
     }
   }
 }

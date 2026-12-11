@@ -15,10 +15,9 @@
 # XChain DB backup -> off-site box. Dumps every XChain_* database on this host
 # and rsyncs the gzipped dumps to the backup box, then prunes old copies.
 #
-# Credential safety: the MariaDB root password never leaves the DB container.
-# Each docker-exec sources the container's own MYSQL_ROOT_PASSWORD (or
-# MARIADB_ROOT_PASSWORD), so the
-# secret never reaches the host shell, argv, or any file this script writes.
+# Credential safety: the direct path sources the DB container's own root env.
+# When that env is absent, the CLI resolver hands the password to docker by env
+# name only, so the secret never reaches argv or any file this script writes.
 # Database names are allowlisted before they reach a shell, path or remote command.
 #
 # This is a DR backup, distinct from `xchain-node bootstrap create` (which
@@ -33,6 +32,10 @@ STAGE_DIR="${XCHAIN_BACKUP_STAGE:-$HOME/xchain-backups}"
 BACKUP_HOST="${XCHAIN_BACKUP_HOST:?set XCHAIN_BACKUP_HOST=user@backup-box}"
 BACKUP_PATH="${XCHAIN_BACKUP_PATH:?set XCHAIN_BACKUP_PATH=/data/xchain-backups/$(hostname)}"
 KEEP="${XCHAIN_BACKUP_KEEP:-7}"          # local + remote copies to retain per DB
+if ! [[ $KEEP =~ ^[1-9][0-9]{0,4}$ ]]; then
+  printf 'backup FAILED: XCHAIN_BACKUP_KEEP must be an integer from 1 through 99999, got %q\n' "$KEEP" >&2
+  exit 1
+fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
 mkdir -p "$STAGE_DIR"
@@ -41,9 +44,15 @@ mkdir -p "$STAGE_DIR"
 # installs) or the native-DB prod install, where root auth is unix-socket
 # (no password exists in host argv or env in either mode).
 if docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null | grep -q true; then
-  DB_MODE="container"
-  db_query() { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb -u root -N -e "'"$1"'"'; }
-  db_dump()  { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb-dump -u root --single-transaction --routines --triggers "$1"' sh "$1"; }
+  if docker exec "$DB_CONTAINER" sh -c '[ -n "${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" ]'; then
+    DB_MODE="container"
+    db_query() { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb -u root -N -e "'"$1"'"'; }
+    db_dump()  { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb-dump -u root --single-transaction --routines --triggers "$1"' sh "$1"; }
+  else
+    DB_MODE="container (resolver)"
+    db_query() { printf '%s\n' "$1" | "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run query; }
+    db_dump()  { "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run dump "$1"; }
+  fi
 elif sudo -n mariadb -N -e 'SELECT 1' >/dev/null 2>&1; then
   DB_MODE="native"
   db_query() { sudo -n mariadb -N -e "$1"; }

@@ -90,6 +90,7 @@ const LIBRARY_BUNDLES = {
 //   volumes   - each entry is one of:
 //                 { hostKey, container }        static env-keyed bind mount
 //                 { hostFn: 'utxoTrackerVolume', container }  dynamic volume name
+//                 { hostFn: 'hubDataVolume', container }  shared hub data volume
 //                 { type: 'hubCapabilityConfig' }  validator caps mount (ro)
 //                 { type: 'hubSignerDir' }         operator signer mount (ro)
 //   ulimits   - raw `--ulimit` values (e.g. 'nofile=2048:2048')
@@ -185,7 +186,11 @@ const SERVICE_REGISTRY = {
                 { host: 'HUB_PORT', container: 'HUB_PORT', always: true },
                 { host: 'P2P_PORT', container: 'P2P_PORT' }
             ],
-            volumes: [{ type: 'hubCapabilityConfig' }, { type: 'hubSignerDir' }]
+            volumes: [
+                { hostFn: 'hubDataVolume', container: '/XChainHub/data' },
+                { type: 'hubCapabilityConfig' },
+                { type: 'hubSignerDir' }
+            ]
         }
     },
     [EXPLORER_MODULE_NAME]: {

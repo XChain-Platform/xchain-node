@@ -29,7 +29,8 @@ const { db }                = require('../state')
 const {
     getModuleDir, getModuleTmpDir, moduleDirExists, checkIfModuleExists,
     removeModuleTmpDir, createModuleTmpDir,
-    getDockerContainerImageName, getUtxoTrackerVolumeName, getDockerNetwork, getDefaultConfig, validatePort
+    getDockerContainerImageName, getUtxoTrackerVolumeName, getHubDataVolumeName,
+    getDockerNetwork, getDefaultConfig, validatePort
 } = require('./config_service')
 const { statusChanged, getStatus } = require('./status_service')
 const {
@@ -60,15 +61,15 @@ const logger = getLogger();
 
 const { configureDependencies: configureGitCheckout, CLONE_STAGING_SUFFIX, CLONE_PREVIOUS_SUFFIX, runGitClone, assertCheckoutCommit, readCheckoutIdentity, readCheckoutIdentityFromDisk, readSourceBranchTip, isLocalPathSource, warnIfSourceBranchIsBehind, verifyDeploySource, reportDeployedSource } = require('./module_service/git_checkout.js')
 const { configureDependencies: configureCloneAndRefs, cloneGit, getModuleBranch, getModuleCommit, resolveBundledLibRef } = require('./module_service/clone_and_refs.js')
-const { configureDependencies: configureDockerArgs, SERVICE_HEALTHCHECK, resolveStartPeriod, OBSERVABILITY_ENV_KEYS, resolveObservabilityEnv, buildHealthcheckArgs, buildModuleDockerArgs, assertNoHostPortConflicts } = require('./module_service/docker_args.js')
+const { configureDependencies: configureDockerArgs, SERVICE_HEALTHCHECK, resolveStartPeriod, OBSERVABILITY_ENV_KEYS, resolveObservabilityEnv, buildHealthcheckArgs, buildModuleDockerArgs, bindPublishedPortToHost, bindPublishedPortToLoopback, assertNoHostPortConflicts } = require('./module_service/docker_args.js')
 const { configureDependencies: configureContainerNetworks, crossChainNetworksFor, attachCrossChainNetworks, verifyContainerMemoryLimit, logDockerCreateWarnings } = require('./module_service/container_networks.js')
 const { configureDependencies: configureBuildAndUp, buildAndUp } = require('./module_service/build_and_up.js')
 
 configureGitCheckout({ execFile, execFileAsync, fs, path, modulesUrls, redactSecrets, logger })
 configureCloneAndRefs({ execFileAsync, fs, modulesUrls, DEFAULT_MODULE_BRANCH, getModuleDir, getModuleTmpDir, moduleDirExists, removeModuleTmpDir, createModuleTmpDir, redactSecrets, releaseManifestService, CLONE_STAGING_SUFFIX, CLONE_PREVIOUS_SUFFIX, runGitClone, assertCheckoutCommit, verifyDeploySource, reportDeployedSource, logger })
-configureDockerArgs({ fs, path, XChainService, SERVICE_REGISTRY, HUB_MODULE_NAME, EXPLORER_MODULE_NAME, SYNC_MODULE_NAME, DEPENDENCY_HEALTH_START_PERIOD, getUtxoTrackerVolumeName, getPublishedHostPorts, getAllBoundHostPorts, config, validatorService, logger })
+configureDockerArgs({ fs, path, XChainService, SERVICE_REGISTRY, HUB_MODULE_NAME, EXPLORER_MODULE_NAME, SYNC_MODULE_NAME, DEPENDENCY_HEALTH_START_PERIOD, getUtxoTrackerVolumeName, getHubDataVolumeName, getPublishedHostPorts, getAllBoundHostPorts, config, validatorService, logger })
 configureContainerNetworks({ execFile, XChainService, Coin, Network, getDockerNetwork, getStatus, addContainerToNetwork, redactSecrets, sleep, memoryLimitService, logger })
-configureBuildAndUp({ execFile, execFileAsync, fs, path, HUB_MODULE_NAME, LIBRARY_BUNDLES, db, getModuleDir, checkIfModuleExists, getDockerContainerImageName, getDockerNetwork, getDefaultConfig, validatePort, stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, checkBuildKitAvailable, stopModuleContainer, stopUnrecordedContainer, stopTimeoutArgs, statusChanged, setHubDatabaseParameters, redactSecrets, config, goLiveGate, memoryLimitService, hubConsensusEnvGuard, rollcallWiring, readCheckoutIdentityFromDisk, cloneGit, resolveBundledLibRef, assertNoHostPortConflicts, resolveObservabilityEnv, buildHealthcheckArgs, buildModuleDockerArgs, attachCrossChainNetworks, verifyContainerMemoryLimit, logDockerCreateWarnings, logger })
+configureBuildAndUp({ execFile, execFileAsync, fs, path, HUB_MODULE_NAME, XChainService, LIBRARY_BUNDLES, db, getModuleDir, checkIfModuleExists, getDockerContainerImageName, getDockerNetwork, getDefaultConfig, validatePort, stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, checkBuildKitAvailable, stopModuleContainer, stopUnrecordedContainer, stopTimeoutArgs, statusChanged, setHubDatabaseParameters, redactSecrets, config, goLiveGate, memoryLimitService, hubConsensusEnvGuard, rollcallWiring, readCheckoutIdentityFromDisk, cloneGit, resolveBundledLibRef, assertNoHostPortConflicts, resolveObservabilityEnv, buildHealthcheckArgs, buildModuleDockerArgs, bindPublishedPortToHost, bindPublishedPortToLoopback, attachCrossChainNetworks, verifyContainerMemoryLimit, logDockerCreateWarnings, logger })
 
 for (const part of ['git_checkout', 'clone_and_refs', 'docker_args', 'container_networks', 'build_and_up']) {
     delete require.cache[require.resolve('./module_service/' + part + '.js')]

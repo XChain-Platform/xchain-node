@@ -81,7 +81,10 @@ function skipsPreAction(actionCommand) {
     // a lock holder exits non-zero, which the publisher would read as "no
     // combo is due" and silently drop the forced republish this whole
     // mechanism exists to guarantee.
-    return commandName === 'bootstrap-republish-due' || commandName === 'bootstrap-republish-clear'
+    // db-root-run must emit only MariaDB bytes: preCheck status or provisioning
+    // output would corrupt its query result or streamed dump.
+    return commandName === 'db-root-run'
+        || commandName === 'bootstrap-republish-due' || commandName === 'bootstrap-republish-clear'
 }
 
 // A reset aimed at a stack this CLI did not install (--db-container) gets only the local docker checks. The bundled

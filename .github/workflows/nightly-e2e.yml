@@ -167,8 +167,10 @@ permissions:
 #
 # A shard is a fresh stack, so every suite already had to be runnable alone
 # (the `suite` input has always relied on that); sharding adds no new ordering
-# assumption. Six shards bring the bitcoin weights to ~34 minutes of action
-# per shard, about an hour per job with setup and boot.
+# assumption. Ten shards bring the bitcoin weights to ~21 minutes of action
+# per shard. The litecoin leg sets the wall clock: every e2etest call there
+# first bridges its gas in from bitcoin (~14 minutes), and shard 1 pays that
+# twice because security runs as its own call.
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -180,10 +182,12 @@ jobs:
     env:
       STACK_REF: ${{ github.event.inputs.ref || 'develop' }}
       SUITE: ${{ github.event.inputs.suite || '' }}
-      # Sized off run 35605562229: ~204 minutes of bitcoin action weight over 6
-      # shards is ~34 each. Raise it here if the suite grows; nothing else
-      # hardcodes the count. Three coins at 6 shards is 18 concurrent runners.
-      E2E_SHARDS: '6'
+      # ~206 minutes of action weight over 10 shards is ~21 each. Shard 1 is
+      # preloaded with security_performance_weight_s so it takes little action
+      # work; past ~11 shards the preload exceeds the mean and the plan fails
+      # with an empty shard. Three coins at 10 shards is 30 concurrent runners
+      # of the plan's 60.
+      E2E_SHARDS: '10'
     steps:
       # The plan and merge scripts come from THIS workflow's commit, not from
       # the ref under test, so an older ref (a published vX.Y.Z) that predates
@@ -239,9 +243,9 @@ jobs:
         coin: ${{ fromJSON(needs.plan.outputs.coins) }}
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     # 360 was the unsharded ceiling, set because a whole coin pass had no
-    # measured duration to size against. A shard does: ~34 minutes of action
-    # plus ~15 of setup and boot on bitcoin, somewhat more on the two-stack
-    # legs. 240 is about five times that, so a slow leg is never truncated, while a
+    # measured duration to size against. A shard does: under 45 minutes on
+    # every leg, setup and boot included. 240 is over five times that, so a
+    # slow leg is never truncated, while a
     # WEDGED shard (a hung container, a stalled indexer poll) reports in four
     # hours instead of six.
     timeout-minutes: 240
@@ -544,6 +548,11 @@ jobs:
       #      while the chain ran 143 blocks ahead. The install attaches the bitcoin
       #      indexer to the coin's docker network, so its container name on the
       #      indexer's own port serves, the same value the hub is handed above.
+      #   4. A route from the e2e container to the bitcoin MINER. The installer
+      #      publishes every regtest miner on 127.0.0.1 only, so the gateway
+      #      address of item 2 refuses the miner's port. The e2e container joins
+      #      the bitcoin docker network (container_networks.js) and reaches the
+      #      miner by container name on its container port.
       #
       # Only ports and those two routes go in the files: credentials are generated
       # into the untracked .local sidecars by the install itself, exactly as before.
@@ -574,6 +583,8 @@ jobs:
           mkdir -p config
           write_ports "config/$COIN-regtest" "$BASE" \
             "BTC_SERVICE_HOST=$XCHAIN_NODE_EXTERNAL_DB_HOST" \
+            "BTC_REGTEST_MINER_URL=xchain-node-bitcoin-regtest-xchain-regtest-miner" \
+            "BTC_REGTEST_MINER_API_PORT=3005" \
             "BTC_INDEXER_API_URL=http://xchain-node-bitcoin-regtest-xchain-indexer:3004"
           write_ports config/bitcoin-regtest 3020
 

@@ -24,6 +24,7 @@ let stateModule, Coin, Network, XChainService, logger, config, peers, readSecret
 let HUB_MODULE_NAME, getDockerContainerImageName
 let warnedHubConfigKeys = new Set()
 let hubDefaults = null, configuredHubNetwork = null, deploymentHubNetworks = new Set()
+const AUTO_KEYLESS_HUB_ACCESS = Symbol.for('xchain-node.auto-keyless-hub-access')
 
 function configure(dependencies) {
     ({ stateModule, Coin, Network, XChainService, logger, config, peers, readSecretHostEnv,
@@ -127,7 +128,7 @@ async function composeColocatedIndexerUrls(defaultValues, network, registeredSta
 }
 
 const HUB_PASSTHROUGH_VARS = [
-    "HUB_API_KEY", "HUB_FEED_API_KEY",
+    "HUB_API_KEY", "HUB_API_KEY_PREVIOUS", "HUB_FEED_API_KEY",
     "BTC_INDEXER_URL", "LTC_INDEXER_URL", "DOGE_INDEXER_URL",
     "BTC_INDEXER_API_KEY", "LTC_INDEXER_API_KEY", "DOGE_INDEXER_API_KEY",
     "CHECKPOINT_ENABLED", "CHECKPOINT_INTERVAL_BLOCKS", "CHECKPOINT_CONFIRMATIONS",
@@ -136,7 +137,7 @@ const HUB_PASSTHROUGH_VARS = [
     "ANCHOR_MAX_BATCH", "ANCHOR_CHUNK_MAX_BYTES", "ANCHOR_ROUND_TIMEOUT_MS",
     "ANCHOR_CHUNK_RETRY_MS", "ANCHOR_ELECTION_TOLERANCE_BLOCKS", "ANCHOR_REWARD_PER_PUBLISH",
     "ANCHOR_CHECKPOINT_EVERY_N",
-    "DOGE_ENCODER_URL", "DOGE_ENCODER_API_KEY", "DOGE_ADDRESS",
+    "DOGE_ENCODER_URL", "BTC_ENCODER_API_KEY", "LTC_ENCODER_API_KEY", "DOGE_ENCODER_API_KEY", "DOGE_ADDRESS",
     "DOGE_PUBKEY_HEX", "DOGE_LOW_BALANCE_THRESHOLD",
     "XDEX_SEED_LOCAL_VALIDATOR", "XDEX_SNAPSHOT_BLOCK",
     "XCHAIN_CONFIRMATIONS_BTC", "XCHAIN_CONFIRMATIONS_LTC", "XCHAIN_CONFIRMATIONS_DOGE",
@@ -302,10 +303,19 @@ function declareKeylessHubAccess(defaultValues) {
         return
     }
     defaultValues["HUB_ALLOW_UNAUTHENTICATED"] = "true"
+    markAutoDeclaredKeylessHubAccess(defaultValues)
     logger.warn("WARNING: HUB_API_KEY is not set, so this hub is deployed with an UNAUTHENTICATED " +
-        "write surface (HUB_ALLOW_UNAUTHENTICATED=true). Anyone who can reach the hub port can drive " +
-        "updateconfig / registervalidator / reportreorg. Set HUB_API_KEY in the host env before " +
-        "exposing this hub beyond a trusted network.")
+        "write surface (HUB_ALLOW_UNAUTHENTICATED=true). Its API port is published on 127.0.0.1 only. " +
+        "To reach it from another host, set HUB_API_KEY in the host env (preferred), or explicitly " +
+        "export HUB_ALLOW_UNAUTHENTICATED=true to accept network access without authentication.")
+}
+
+function markAutoDeclaredKeylessHubAccess(values) {
+    Object.defineProperty(values, AUTO_KEYLESS_HUB_ACCESS, { value: true, configurable: true })
+}
+
+function isAutoDeclaredKeylessHubAccess(values) {
+    return Boolean(values && values[AUTO_KEYLESS_HUB_ACCESS] === true)
 }
 
 // Operator signer for the on-chain DOGE publishers: with XCHAIN_NODE_HUB_SIGNER_DIR set, ModuleService mounts it read-only at
@@ -348,11 +358,13 @@ module.exports = {
     // unset, and a deployment with no BTC indexer to compose is warned about.
     configure,
     warnHubConfigOnce,
+    getRegisteredCoinStacks,
     resolveDeploymentHubNetwork,
     hasBitcoinIndexer,
     composeColocatedIndexerUrls,
     configureHubBeforeKey,
     configureHubAccess,
     configureHubValidator,
-    declareKeylessHubAccess, HUB_PASSTHROUGH_VARS
+    declareKeylessHubAccess, markAutoDeclaredKeylessHubAccess,
+    isAutoDeclaredKeylessHubAccess, HUB_PASSTHROUGH_VARS
 }

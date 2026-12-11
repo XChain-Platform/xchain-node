@@ -17,8 +17,9 @@
 
 let fs = require('fs')
 let path = require('path')
+const { isIP } = require('net')
 let { SERVICE_REGISTRY } = require('../../config')
-let { getUtxoTrackerVolumeName } = require('../config_service')
+let { getUtxoTrackerVolumeName, getHubDataVolumeName } = require('../config_service')
 let { getPublishedHostPorts, getAllBoundHostPorts } = require('../docker_service')
 const {
     configureDependencies: configureHealthchecks,
@@ -28,6 +29,7 @@ const {
     claimFreeHostPorts, parsePortSpec, requestedHostPorts, reservedHostPorts
 } = require('./host_port_claim')
 const requiredGetUtxoTrackerVolumeName = getUtxoTrackerVolumeName
+const requiredGetHubDataVolumeName = getHubDataVolumeName
 const requiredGetPublishedHostPorts = getPublishedHostPorts
 const requiredGetAllBoundHostPorts = getAllBoundHostPorts
 let config = require('../../config');
@@ -39,6 +41,7 @@ function configureDependencies(dependencies) {
     ({
         fs, path, SERVICE_REGISTRY,
         getUtxoTrackerVolumeName = requiredGetUtxoTrackerVolumeName,
+        getHubDataVolumeName = requiredGetHubDataVolumeName,
         getPublishedHostPorts = requiredGetPublishedHostPorts,
         getAllBoundHostPorts = requiredGetAllBoundHostPorts, config, validatorService,
         logger
@@ -118,15 +121,33 @@ function resolveObservabilityEnv(environmentVariables, hostEnv = config.OBSERVAB
 // caller to clear coin/network before container-name and network resolution
 // (shared hub/explorer/sync containers). Preserves the previous exact
 // semantics: `always` ports push unconditionally, other ports push only when
-// both env keys are present, and the two hub-only dynamic mounts (validator
-// capability config, operator signer dir) resolve here where ValidatorService
-// and the filesystem are available.
+// both env keys are present, the hub data mount uses its config-service name,
+// and the two hub-only conditional mounts (validator capability config and
+// operator signer dir) resolve here where ValidatorService and the filesystem
+// are available.
 function appendDockerPorts(portArgs, docker, environmentVariables) {
     for (const p of docker.ports || []) {
         if (p.always || (p.host in environmentVariables && p.container in environmentVariables)) {
             portArgs.push('-p', `${environmentVariables[p.host]}:${environmentVariables[p.container]}`)
         }
     }
+}
+
+function bindPublishedPortToHost(portArgs, hostPort, containerPort, bindHost, label = 'Published port') {
+    if (isIP(String(bindHost)) !== 4) {
+        throw new Error(`Invalid ${label} bind host: ${bindHost} (must be an IPv4 address)`)
+    }
+    const pair = `${hostPort}:${containerPort}`
+    for (let i = 1; i < portArgs.length; i++) {
+        if (portArgs[i - 1] !== '-p' || portArgs[i] !== pair) continue
+        portArgs[i] = `${bindHost}:${pair}`
+        return
+    }
+    throw new Error(`${label} mapping was not found: ${pair}`)
+}
+
+function bindPublishedPortToLoopback(portArgs, hostPort, containerPort) {
+    bindPublishedPortToHost(portArgs, hostPort, containerPort, '127.0.0.1', 'Hub API port')
 }
 
 function appendDockerVolumes(volumeArgs, docker, environmentVariables, coin, network) {
@@ -138,6 +159,8 @@ function appendDockerVolumes(volumeArgs, docker, environmentVariables, coin, net
             // here and by resetModules + BootstrapService, so a non-default
             // NODE_PREFIX can never drift between them.
             volumeArgs.push('-v', `${getUtxoTrackerVolumeName(coin, network)}:${v.container}`)
+        } else if (v.hostFn === 'hubDataVolume') {
+            volumeArgs.push('-v', `${getHubDataVolumeName()}:${v.container}`)
         } else if (v.type === 'hubCapabilityConfig') {
             // Validator mode: mount the capability config (read-only) so the
             // hub's HUB_CAPABILITY_CONFIG path resolves inside the container.
@@ -214,6 +237,8 @@ module.exports = {
     resolveObservabilityEnv,
     buildHealthcheckArgs,
     buildModuleDockerArgs,
+    bindPublishedPortToHost,
+    bindPublishedPortToLoopback,
     parsePortSpec,
     assertNoHostPortConflicts
 }

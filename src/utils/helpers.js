@@ -115,7 +115,7 @@ function redactSecrets(input) {
         // Secret-shaped env assignments surfaced in a docker command's err.cmd or
         // any argv-bearing error string: KEY=value where KEY names a credential
         // (covers -e KEY=value / --env KEY=value and MYSQL_PWD/MYSQL_ROOT_PASSWORD).
-        .replace(/\b([A-Za-z0-9_]*?(?:PASSWORD|_PASS|_PWD|_API_KEY|_KEY|_SECRET|_TOKEN))=\S+/gi, '$1=<redacted>')
+        .replace(/\b([A-Za-z0-9_]*?(?:PASSWORD|_PASS|_PWD|_API_KEY|_KEY|_KEY_PREVIOUS|_SECRET|_SECRET_SHARED|_TOKEN))=\S+/gi, '$1=<redacted>')
 }
 
 module.exports = {

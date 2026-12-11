@@ -20,11 +20,12 @@ const { promisify } = require('util')
 let execFileAsync = promisify(execFile)
 let fs = require('fs')
 let path = require('path')
-let { HUB_MODULE_NAME, LIBRARY_BUNDLES } = require('../../config')
+let { HUB_MODULE_NAME, XChainService, LIBRARY_BUNDLES } = require('../../config')
 let { db } = require('../../state')
 let { getModuleDir, checkIfModuleExists, getDockerContainerImageName, getDockerNetwork, getDefaultConfig, validatePort } = require('../config_service')
 let { stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, checkBuildKitAvailable } = require('../docker_service')
-let { stopModuleContainer, stopUnrecordedContainer, stopTimeoutArgs, shutdownTimeoutEnv } = require('../stop_budget_service')
+let { stopModuleContainer, stopUnrecordedContainer, stopTimeoutArgs } = require('../stop_budget_service')
+const { shutdownTimeoutEnv } = require('../stop_budget_service')
 let { statusChanged } = require('../status_service')
 let { setHubDatabaseParameters } = require('../database_service')
 let { redactSecrets } = require('../../utils/helpers')
@@ -35,21 +36,27 @@ let hubConsensusEnvGuard = require('../hub_consensus_env_guard')
 let rollcallWiring = require('../rollcall_wiring')
 let { readCheckoutIdentityFromDisk } = require('./git_checkout')
 let { cloneGit, resolveBundledLibRef } = require('./clone_and_refs')
-let { assertNoHostPortConflicts, resolveObservabilityEnv, buildHealthcheckArgs, buildModuleDockerArgs } = require('./docker_args')
+let {
+    assertNoHostPortConflicts, resolveObservabilityEnv, buildHealthcheckArgs,
+    buildModuleDockerArgs, bindPublishedPortToHost, bindPublishedPortToLoopback
+} = require('./docker_args')
 const { parsePortSpec } = require('./docker_args')
 let { attachCrossChainNetworks, verifyContainerMemoryLimit, logDockerCreateWarnings } = require('./container_networks')
 const { carryContainerEnvWithProvenance } = require('./carry_container_env')
+const { buildContainerRunArgs } = require('./container_run_args')
 const { getLogger } = require('../../observability/logger');
 let logger = getLogger();
+const AUTO_KEYLESS_HUB_ACCESS = Symbol.for('xchain-node.auto-keyless-hub-access')
 function configureDependencies(dependencies) {
     ;({
-        execFile, execFileAsync, fs, path, HUB_MODULE_NAME, LIBRARY_BUNDLES, db, getModuleDir,
+        execFile, execFileAsync, fs, path, HUB_MODULE_NAME, XChainService, LIBRARY_BUNDLES, db, getModuleDir,
         checkIfModuleExists, getDockerContainerImageName, getDockerNetwork, getDefaultConfig, validatePort,
         stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, checkBuildKitAvailable,
         stopModuleContainer, stopUnrecordedContainer, stopTimeoutArgs, statusChanged, setHubDatabaseParameters, redactSecrets, config,
         goLiveGate, memoryLimitService, hubConsensusEnvGuard, rollcallWiring, readCheckoutIdentityFromDisk,
         cloneGit, resolveBundledLibRef, assertNoHostPortConflicts, resolveObservabilityEnv,
-        buildHealthcheckArgs, buildModuleDockerArgs, attachCrossChainNetworks, verifyContainerMemoryLimit,
+        buildHealthcheckArgs, buildModuleDockerArgs, bindPublishedPortToHost, bindPublishedPortToLoopback,
+        attachCrossChainNetworks, verifyContainerMemoryLimit,
         logDockerCreateWarnings, logger
     } = dependencies)
 }
@@ -255,40 +262,20 @@ async function removeExistingContainer(context) {
     } catch { /* tolerant by design; see DockerService.forceRemoveContainerByName */ }
 }
 
-// One-shot execution containers (e.g. the e2e-test runner) must NOT get a
-// restart policy: after their command exits, `unless-stopped` would restart
-// them, re-running the suite and leaving the container "restarting" so the
-// subsequent `docker rm` fails. Persistent service containers keep the policy.
-// The same budget the CLI stops with is stamped on the container so an
-// operator's plain `docker stop` or `docker restart` honours it too.
-// Healthchecks only apply to persistent service containers. One-shot
-// execution containers exit immediately after their command; a healthcheck
-// would fire during the exit window and falsely mark them unhealthy.
-// Cap json-file log growth on persistent containers so a long-running node
-// cannot fill the host disk, and keep at least 48 h of history readable.
-// 50m x 4 = 200 MB, enough for 48 h at the measured peak with headroom.
-function buildContainerRunArgs(context) {
-    const { onlyExecution, module, environmentVariables, containerPrefix, volumeArgs,
-        ulimitArgs, memoryArgs, coin, network, envArgs, portArgs, dockerCmdArgs } = context
-    const restartArgs = onlyExecution ? [] : ['--restart', 'unless-stopped']
-    const stopBudgetArgs = onlyExecution ? [] : stopTimeoutArgs(module)
-    const healthcheckArgs = onlyExecution ? [] : buildHealthcheckArgs(module, environmentVariables)
-    const logOptArgs = onlyExecution ? [] : ['--log-opt', 'max-size=50m', '--log-opt', 'max-file=4']
-    return [
-        'run', '-d', '--init', ...restartArgs, ...stopBudgetArgs, '--name', containerPrefix, '--hostname', containerPrefix,
-        ...logOptArgs, ...volumeArgs, ...ulimitArgs, ...memoryArgs, ...healthcheckArgs,
-        '--network', getDockerNetwork(coin, network), ...envArgs, ...portArgs,
-        '-t', containerPrefix, ...(dockerCmdArgs ?? [])
-    ]
-}
-
 // Cross-chain network membership is part of creating the container, not a
 // post-install nicety: install, update and recreate all funnel through here.
 // Decoder and indexer callers push config after their database grants, so a failed push
 // cannot skip a grant. Other modules keep the immediate composition update.
 async function recordContainer(context, containerId) {
     const { onlyExecution, module, coin, network, memoryLimitMb } = context
-    if (onlyExecution) return containerId
+    if (onlyExecution) {
+        // Created stopped: join the sibling coin networks, then start the suite.
+        if (module === XChainService.XCHAIN_E2E_TEST) {
+            await attachCrossChainNetworks(module, coin, network, containerId)
+            await execFileAsync('docker', ['start', containerId], { cwd: context.dir, env: context.dockerEnv })
+        }
+        return containerId
+    }
     await verifyContainerMemoryLimit(containerId, module, coin, network, memoryLimitMb)
     if (!await db.setModuleContainer(module, coin, network, containerId)) {
         throw "There was a problem trying to store the container's id"
@@ -312,7 +299,7 @@ async function handleContainerResult(context, error, stdout, stderr) {
 async function createContainer(context, resolve, reject) {
     try {
         await removeExistingContainer(context)
-        const runArgs = buildContainerRunArgs(context)
+        const runArgs = buildContainerRunArgs(context, { stopTimeoutArgs, buildHealthcheckArgs, getDockerNetwork, XChainService })
         const { module, coin, network, dir, dockerEnv } = context
         logger.info("Creating container of module " + module + (coin && network ? " in " + coin + " " + network : ""))
         execFile('docker', runArgs, { cwd: dir, env: dockerEnv }, (error, stdout, stderr) => {
@@ -373,10 +360,11 @@ async function buildAndUp(module, coin, network, overwriteContainerId = null, on
         await checkBuildKitAvailable().catch((err) => { throw "Error creating Docker image: " + err })
     }
     let environmentVariables = await getDefaultConfig(module, coin, network)
+    const bindHubApiToLoopback = environmentVariables[AUTO_KEYLESS_HUB_ACCESS] === true
     const dir = getModuleDir(module)
     const containerPrefix = getDockerContainerImageName(module, coin, network)
     const carried = await carryContainerEnvWithProvenance(environmentVariables,
-        { reuseImage, overwriteContainerId, containerName: containerPrefix, neverCarry: ['SHUTDOWN_TIMEOUT_MS', 'HUB_ALLOW_UNAUTHENTICATED'] },
+        { reuseImage, overwriteContainerId, containerName: containerPrefix, neverCarry: ['SHUTDOWN_TIMEOUT_MS', 'HUB_ALLOW_UNAUTHENTICATED', 'HUB_API_KEY_PREVIOUS'] },
         { execFileAsync, dropList: config.RECREATE_DROP_ENV.XCHAIN_NODE_RECREATE_DROP_ENV })
     environmentVariables = carried.env
     if (carried.droppedKeys.length) logger.info(`recreate: not carrying env names: ${carried.droppedKeys.join(', ')}`)
@@ -387,6 +375,16 @@ async function buildAndUp(module, coin, network, overwriteContainerId = null, on
     ;({ coin, network } = dockerOptions)
     const memoryOptions = await resolveMemoryOptions(module, coin, network, onlyExecution)
     validatePortArgs(dockerOptions.portArgs)
+    if (bindHubApiToLoopback) {
+        bindPublishedPortToLoopback(dockerOptions.portArgs,
+            environmentVariables.HUB_PORT, environmentVariables.HUB_PORT)
+    }
+    if (module === XChainService.XCHAIN_REGTEST_MINER) {
+        bindPublishedPortToHost(dockerOptions.portArgs,
+            environmentVariables.REGTEST_MINER_PORT,
+            environmentVariables.REGTEST_MINER_API_PORT,
+            '127.0.0.1', 'Regtest miner API port')
+    }
     await assertNoHostPortConflicts(dockerOptions.portArgs, containerPrefix, { module, environmentVariables })
     await assertReusableImage(reuseImage, containerPrefix, module, coin, network)
     const sourceMetadata = resolveSourceMetadata(reuseImage, dir)
@@ -397,4 +395,4 @@ async function buildAndUp(module, coin, network, overwriteContainerId = null, on
         ...dockerOptions, ...memoryOptions, ...sourceMetadata, ...containerEnvironment
     })
 }
-module.exports = { configureDependencies, buildAndUp, validatePortArgs }
+module.exports = { configureDependencies, buildAndUp, validatePortArgs, recordContainer }

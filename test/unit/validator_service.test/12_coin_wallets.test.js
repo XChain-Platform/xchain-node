@@ -269,7 +269,7 @@ describe('ValidatorService', function () {
             const vs = loadValidatorService(makeFs())
             const result = await vs.initValidator({ p2pPort: '10001' })
             expect(result.network).to.equal('mainnet')
-            expect(result.ORACLE_EPOCH_START).to.equal(1788220800000)
+            expect(result.ORACLE_EPOCH_START).to.equal(1780966800000)
         })
 
         it('leaves ORACLE_EPOCH_START null when the network is unknown', async function () {

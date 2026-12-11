@@ -129,6 +129,26 @@ function decoderCall(published, claim) {
 }
 
 function registerRebuildStabilityTests() {
+    it('preserves a miner bind host when moving its published port', function () {
+        const env = { REGTEST_MINER_PORT: 3005, REGTEST_MINER_API_PORT: 3005 }
+        const portArgs = ['-p', '127.0.0.1:3005:3005']
+        const claim = {
+            module: XChainService.XCHAIN_REGTEST_MINER,
+            environmentVariables: env,
+            selfName: 'xchain-node-bitcoin-regtest-xchain-regtest-miner',
+            registry: SERVICE_REGISTRY,
+            logger: { info() {} }
+        }
+
+        const left = claimFreeHostPorts(
+            [{ hostPort: '3005', holders: ['other-miner'] }],
+            portArgs, ['3005'], new Map([['3005', new Set(['other-miner'])]]), claim)
+
+        expect(left).to.have.length(0)
+        expect(portArgs).to.deep.equal(['-p', '127.0.0.1:3105:3005'])
+        expect(env.REGTEST_MINER_PORT).to.equal(3105)
+    })
+
     it('keeps the port the container being recreated already publishes', function () {
         const published = new Map([['3002', new Set([FIRST_DECODER])], ['3102', new Set([DECODER])]])
         const { env, portArgs, left } = decoderCall(published, { selfName: DECODER })
