@@ -58,6 +58,12 @@ done
 export LTC_INDEXER_DB_NAME=XChain_LTC_Regtest_Indexer DOGE_INDEXER_DB_NAME=XChain_DOGE_Regtest_Indexer
 export XCHAIN_VENUE_REPO_ROOT=$root ATTEST_VENUE_LOG_DIR=$venue_logs AB_VENUE_BASE_PORT=$venue_base
 [ -f "$fed_env" ] && { set -a; . "$fed_env"; set +a; }
+# The node-proof leg answers its possession challenge from this bitcoind; with no URL it skips, which reads as a pass.
+: "${FULLNODE_BTC_RPC_URL:=http://$RPC_USER:$RPC_PASSWORD@127.0.0.1:$NODE_HOST_PORT}"
+export FULLNODE_BTC_RPC_URL
+# The leg process and the hubs it starts in-process decide a request's era from this gate, so it must equal the stack compose default.
+: "${XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION:=9999999999}"
+export XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION
 for p in "$BTC_NODE_PORT" "$LTC_NODE_PORT" "$DOGE_NODE_PORT"; do
     if ! curl -fsS --user "$RPC_USER:$RPC_PASSWORD" --data-binary '{"jsonrpc":"1.0","id":"runner","method":"getblockcount","params":[]}' \
         -H 'content-type:text/plain' "http://127.0.0.1:$p/" >/dev/null; then

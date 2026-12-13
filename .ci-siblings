@@ -23,3 +23,6 @@ xchain-indexer
 # throws under XCHAIN_REQUIRE_SIBLINGS=1 when this checkout is absent.
 xchain-decoder
 xchain-vm
+# The attest-mirror gate parity guard (attest_mirror_gate_and_rpc.test) reads the e2e venue's
+# chain-response height from this checkout and throws under XCHAIN_REQUIRE_SIBLINGS=1 when it is absent.
+xchain-e2e-test
