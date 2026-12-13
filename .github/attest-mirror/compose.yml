@@ -437,6 +437,7 @@ services:
       UTXO_TRACKER_URL: ltc-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_API_URL: http://hub:10000
+      BTC_INDEXER_API_URL: http://indexer:3004
       HUB_DB_HOST: db
       HUB_DB_PORT: 3306
       HUB_DB_NAME: XChain_LTC_Regtest_Indexer
@@ -622,6 +623,7 @@ services:
       UTXO_TRACKER_URL: doge-tracker
       UTXO_TRACKER_API_PORT: 3001
       HUB_API_URL: http://hub:10000
+      BTC_INDEXER_API_URL: http://indexer:3004
       HUB_DB_HOST: db
       HUB_DB_PORT: 3306
       HUB_DB_NAME: XChain_DOGE_Regtest_Indexer
