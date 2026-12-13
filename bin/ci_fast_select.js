@@ -36,7 +36,8 @@ const CONSENSUS = [
 ]
 
 const WIDEN = ['test/helpers/']
-const ALWAYS = []
+// Names the test files every unit selection runs, so the docker guard arms in each fast run.
+const ALWAYS = ['test/unit/00_no_real_docker.test.js']
 
 function runGit(git, args) {
     const output = git(args)
