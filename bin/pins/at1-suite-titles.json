@@ -6407,6 +6407,9 @@
       "ModuleService installModule(): XCHAIN_NODE_FORCE_BOOTSTRAP on an installed module reinstalls an installed decoder and takes the restore again when the flag is set",
       "ModuleService installModule(): XCHAIN_NODE_FORCE_BOOTSTRAP on an installed module takes the restore again for an installed utxo-tracker"
     ],
+    "fa5b6795021cc184": [
+      "attest-mirror compose stack gives every non-BTC indexer the BTC indexer endpoint for escrow proofs"
+    ],
     "fb4eaf65d15059af": [
       "DatabaseService purgeHubCrossChainRows() goes through the native driver in EXTERNAL_DB mode",
       "DatabaseService purgeHubCrossChainRows() keeps the snapshots when the co-located hub is configured for another network",
@@ -6593,10 +6596,11 @@
   },
   "scripts": {
     "test": {
-      "fileCount": 463,
-      "titleCount": 4290,
+      "fileCount": 464,
+      "titleCount": 4291,
       "files": {
         "test/unit/00_config_directory_isolation.test.js": "f13ced249dae415e",
+        "test/unit/attest_mirror_compose.test/01_alt_indexer_btc_endpoint.test.js": "fa5b6795021cc184",
         "test/unit/autoheal_service.test.js": "eae1a818e5f6a1fe",
         "test/unit/autoheal_service.test/01_health_state_guards.test.js": "5b79af81ded16b09",
         "test/unit/autoheal_service.test/02_fresh_grace_after_stop.test.js": "7e3664b747eb33a1",
@@ -7062,8 +7066,8 @@
       }
     },
     "test:all": {
-      "fileCount": 576,
-      "titleCount": 5107,
+      "fileCount": 577,
+      "titleCount": 5108,
       "files": {
         "test/chaos/config_resilience_chaos.test.js": "e187ad3068ae0375",
         "test/chaos/config_resilience_chaos.test/argument_parsing_resilience_chaos.test.js": "24bd240f4198a15b",
@@ -7179,6 +7183,7 @@
         "test/smoke/smoke.test/s_smoke_009_state_module_initialization.test.js": "568cce545e5bfbec",
         "test/smoke/smoke.test/s_smoke_010_crypto_node_dockerfile_existence.test.js": "dad38ac028223802",
         "test/unit/00_config_directory_isolation.test.js": "f13ced249dae415e",
+        "test/unit/attest_mirror_compose.test/01_alt_indexer_btc_endpoint.test.js": "fa5b6795021cc184",
         "test/unit/autoheal_service.test.js": "eae1a818e5f6a1fe",
         "test/unit/autoheal_service.test/01_health_state_guards.test.js": "5b79af81ded16b09",
         "test/unit/autoheal_service.test/02_fresh_grace_after_stop.test.js": "7e3664b747eb33a1",
