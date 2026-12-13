@@ -19,6 +19,7 @@
 const { execFile } = require('child_process')
 const { promisify } = require('util')
 const execFileAsync = promisify(execFile)
+const { originIndexerNeverCarry } = require('../config_service/origin_indexer_env')
 
 /**
  * Read a container's frozen environment as a plain object.
@@ -96,4 +97,10 @@ async function carryContainerEnvWithProvenance(configuredEnv, options = {}, deps
     return empty
 }
 
-module.exports = { readContainerEnv, carryContainerEnv, carryContainerEnvWithProvenance }
+// Names a recreate never takes back from the old container: values the node derives on every run, and the
+// origin indexer names a mainnet indexer must not inherit.
+function neverCarryNames(module, network) {
+    return ['SHUTDOWN_TIMEOUT_MS', 'HUB_ALLOW_UNAUTHENTICATED', 'HUB_API_KEY_PREVIOUS', ...originIndexerNeverCarry(module, network)]
+}
+
+module.exports = { readContainerEnv, carryContainerEnv, carryContainerEnvWithProvenance, neverCarryNames }
