@@ -190,6 +190,21 @@ const DOGE_SIGNER_ENV_SOURCE = [
     "}"
 ].join('\n')
 
+// One exact edit of the source text; a wording change that moves the target fails
+// at load instead of leaving a DOGE-sized ceiling on the BTC signer.
+function replaceOnce(text, from, to) {
+    const hits = text.split(from).length - 1
+    if (hits !== 1) throw new Error('BTC signer env source: expected 1 of ' + JSON.stringify(from) + ', found ' + hits)
+    return text.split(from).join(to)
+}
+
+// The BTC publisher signer's view, the same shape on the BTC_* names. It signs only
+// the chain-era ATTEST responses, so its fee ceilings are in satoshis of BTC rather
+// than of DOGE and default far lower.
+const BTC_SIGNER_ENV_SOURCE = replaceOnce(replaceOnce(DOGE_SIGNER_ENV_SOURCE.replace(/DOGE_/g, 'BTC_'),
+    "BTC_MAX_PUBLISH_FEE_SATS ?? '100000000'", "BTC_MAX_PUBLISH_FEE_SATS ?? '1000000'"),
+    "BTC_MAX_PHASE_FUNDING_SATS ?? '100000000'", "BTC_MAX_PHASE_FUNDING_SATS ?? '1000000'")
+
 module.exports = {
     // codemod:env-entries
     // HUB_PORT is the ONE environment name that collides with a constant of
@@ -205,6 +220,7 @@ module.exports = {
     // the process started and miss anything set since.
     get ALLOW_NO_COLOCATED_HUB_DB() { return process.env.ALLOW_NO_COLOCATED_HUB_DB },
     get BTC_ENCODER_API_KEY() { return process.env.BTC_ENCODER_API_KEY },
+    get BTC_ENCODER_URL() { return process.env.BTC_ENCODER_URL },
     get BTC_INDEXER_API_URL() { return process.env.BTC_INDEXER_API_URL || "" },
     get CORS_ORIGIN() { return process.env.CORS_ORIGIN },
     get DOGE_ADDRESS() { return process.env.DOGE_ADDRESS },
@@ -330,5 +346,6 @@ module.exports = {
     configDir,
     containersFilesDir,
     BOOTSTRAP_BASE_URL,
-    DOGE_SIGNER_ENV_SOURCE
+    DOGE_SIGNER_ENV_SOURCE,
+    BTC_SIGNER_ENV_SOURCE
 }

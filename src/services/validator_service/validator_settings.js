@@ -74,6 +74,7 @@ let {
 let { isInitialized, ensureCapabilityConfigLayout, assertCapsDirIsolated } = require('./capability_layout')
 let { readWallets, publicWalletInfo } = require('./wallets')
 let { getSignerMountDir } = require('./signer')
+let { getBtcSignerContainerPath } = require('./btc_signer')
 
 // Read persisted validator settings (or null if not initialized / disabled).
 function getValidatorSettings() {
@@ -121,6 +122,19 @@ function getValidatorEnv() {
         if (!env.DOGE_ENCODER_URL) delete env.DOGE_ENCODER_URL
     }
     if (getSignerMountDir()) env.HUB_SIGNER_MODULE = SIGNER_CONTAINER_PATH
+
+    // BTC publisher wiring for the chain-era ATTEST v7, which binds only on a BTC
+    // indexer: the hub loads the BTC signer as HUB_BTC_SIGNER_MODULE and reads the
+    // BTC encoder for its re-publish after a reorg. The publisher address stays in
+    // btc.env, which the signer reads over the hub env, so it is not exported here.
+    const btcSigner = getBtcSignerContainerPath()
+    if (btcSigner && w && w.btcPublisherAddress) {
+        const coins = COIN_NETWORKS[w.network || s.network] || null
+        env.HUB_BTC_SIGNER_MODULE = btcSigner
+        env.BTC_ENCODER_URL = config.BTC_ENCODER_URL
+            || (coins ? PUBLIC_ENCODER_BASE + coins.stakeCoin : '')
+        if (!env.BTC_ENCODER_URL) delete env.BTC_ENCODER_URL
+    }
     return env
 }
 
@@ -178,6 +192,7 @@ function configureDependencies(dependencies) {
         ensureCapabilityConfigLayout, assertCapsDirIsolated, readWallets,
         publicWalletInfo, getSignerMountDir
     } = dependencies)
+    if (dependencies.getBtcSignerContainerPath) ({ getBtcSignerContainerPath } = dependencies)
 }
 
 module.exports = {
