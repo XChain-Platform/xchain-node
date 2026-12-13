@@ -267,11 +267,13 @@ async function stopModuleContainer(stopContainerByName, module, coin, network, c
 // running, and the name-keyed `docker rm -f` that follows is SIGKILL. Anything but a
 // docker-confirmed absence gets the budgeted stop first; a Created carcass stops at
 // once. Never throws, and says so when it could not stop: the force-remove that
-// follows is what clears the name.
-async function stopUnrecordedContainer(probePresence, stopContainerByName, module, coin, network, name) {
+// follows is what clears the name. The stop settings are read through
+// readStopSettings, as in stopModuleContainer.
+async function stopUnrecordedContainer(probePresence, stopContainerByName, module, coin, network, name,
+    readStopSettings = readContainerStopSettings) {
     try {
         if (await probePresence(name) === 'gone') return null
-        return await stopModuleContainer(stopContainerByName, module, coin, network, name)
+        return await stopModuleContainer(stopContainerByName, module, coin, network, name, MODULE_STOP_TIMEOUT_ENV, readStopSettings)
     } catch (err) {
         logger.warn(`WARNING: could not give ${name} its budgeted stop before the force-remove (${err && err.message ? err.message : err}).`)
         return null

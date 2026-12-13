@@ -24,10 +24,18 @@ const { spawnSync } = require('child_process')
 
 const CLI = path.join(__dirname, '../../src/index.js')
 
-let tmpDir, holder
+let tmpDir, holder, fakeBinDir
+
+// Gives the CLI child a docker that answers like a host without one, so no
+// case reaches a real binary.
+function writeUnavailableDocker() {
+    fakeBinDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-node-mutwait-bin-'))
+    fs.writeFileSync(path.join(fakeBinDir, 'docker'), '#!/bin/sh\necho "docker: not available to unit tests" >&2\nexit 1\n', { mode: 0o755 })
+}
 
 function setUpLock() {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xchain-node-mutwait-'))
+    writeUnavailableDocker()
     // A live pid, so the lock reads as held rather than stale-and-reapable.
     holder = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'])
     fs.writeFileSync(
@@ -39,6 +47,7 @@ function setUpLock() {
 function tearDownLock() {
     if (holder) holder.kill()
     fs.rmSync(tmpDir, { recursive: true, force: true })
+    fs.rmSync(fakeBinDir, { recursive: true, force: true })
 }
 
 function runAutoheal(extraEnv) {
@@ -60,6 +69,7 @@ function runCli(argv, extraEnv) {
     const res = spawnSync(process.execPath, [CLI, ...argv], {
         env: {
             ...process.env,
+            PATH: fakeBinDir + path.delimiter + process.env.PATH,
             XCHAIN_NODE_LOCK_DIR: tmpDir,
             // Some cases proceed past the lock into a MUTATING action,
             // so pin Docker out of reach: no machine may act on real
