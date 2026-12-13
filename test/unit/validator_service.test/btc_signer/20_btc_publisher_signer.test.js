@@ -24,10 +24,10 @@ const nodeFs = require('fs')
 const path = require('path')
 const realDotenv = require('dotenv')
 const proxyquire = require('proxyquire').noCallThru()
-const { configStub } = require('../../helpers/config_stub')
-const { SIGNER_TEMPLATE } = require('../../../src/services/validator_service/signer')
-const { BTC_SIGNER_TEMPLATE } = require('../../../src/services/validator_service/btc_signer')
-const { BTC_SIGNER_ENV_SOURCE } = require('../../../src/config')
+const { configStub } = require('../../../helpers/config_stub')
+const { SIGNER_TEMPLATE } = require('../../../../src/services/validator_service/signer')
+const { BTC_SIGNER_TEMPLATE } = require('../../../../src/services/validator_service/btc_signer')
+const { BTC_SIGNER_ENV_SOURCE } = require('../../../../src/config')
 
 const FAKE_CONFIG_DIR = '/tmp/test-xchain-config'
 const VALIDATOR_DIR = path.join(FAKE_CONFIG_DIR, 'validator')
@@ -77,7 +77,7 @@ function fileLstat(paths) {
 }
 
 function loadService(fs, overrides) {
-    return proxyquire('../../../src/services/validator_service', {
+    return proxyquire('../../../../src/services/validator_service', {
         'fs': fs,
         './config_service': {
             ensureHubApiKey: sinon.stub().resolves({ path: '/tmp/hub.local', generated: true }),
@@ -189,36 +189,38 @@ describe('ValidatorService BTC publisher signer: btc.env over the hub env', func
     })
 })
 
+async function repairAddsDedicatedSigner() {
+    const fs = preBtcValidatorFs()
+    const vs = loadService(fs)
+
+    await vs.initValidator({})
+
+    const written = new Map(fs.writeFileSync.getCalls().map(c => [c.args[0], c.args[1]]))
+    expect(written.get(BTC_SIGNER_FILE)).to.equal(BTC_SIGNER_TEMPLATE)
+    const btcEnv = written.get(BTC_SIGNER_ENV)
+    expect(btcEnv).to.match(/^BTC_NETWORK=bitcoin-testnet$/m)
+    expect(btcEnv).to.match(/^BTC_ENCODER_URL=https:\/\/encoder\.xchain\.io\/TBTC$/m)
+    expect(btcEnv).to.match(/^BTC_WIF=\S+$/m)
+    expect(btcEnv).to.not.include('cStake')
+    expect(fs.writeFileSync.getCalls().find(c => c.args[0] === BTC_SIGNER_ENV).args[2]).to.deep.equal({ mode: 0o600 })
+    expect(fs.writeFileSync.getCalls().some(c => c.args[0] === SIGNER_ENV)).to.equal(false)
+
+    const appended = fs.appendFileSync.getCalls().map(c => c.args[1]).join('')
+    const address = /^BTC_PUBLISHER_ADDRESS=(\S+)$/m.exec(appended)[1]
+    expect(btcEnv).to.include('BTC_ADDRESS=' + address)
+    expect(address).to.not.equal('mStake')
+
+    const env = vs.getValidatorEnv()
+    expect(env.HUB_BTC_SIGNER_MODULE).to.equal('/XChainHub/operator-signer/btc-signer.js')
+    expect(env).to.not.have.property('BTC_ADDRESS')
+    expect(env).to.not.have.property('BTC_PUBKEY_HEX')
+    expect(env.BTC_ENCODER_URL).to.equal('https://encoder.xchain.io/TBTC')
+}
+
 describe('ValidatorService BTC publisher signer: init repair over a validator from before it', function () {
     afterEach(function () { sinon.restore() })
 
-    it('adds a dedicated BTC wallet and signer, never the stake key, and the hub env names it', async function () {
-        const fs = preBtcValidatorFs()
-        const vs = loadService(fs)
-
-        await vs.initValidator({})
-
-        const written = new Map(fs.writeFileSync.getCalls().map(c => [c.args[0], c.args[1]]))
-        expect(written.get(BTC_SIGNER_FILE)).to.equal(BTC_SIGNER_TEMPLATE)
-        const btcEnv = written.get(BTC_SIGNER_ENV)
-        expect(btcEnv).to.match(/^BTC_NETWORK=bitcoin-testnet$/m)
-        expect(btcEnv).to.match(/^BTC_ENCODER_URL=https:\/\/encoder\.xchain\.io\/TBTC$/m)
-        expect(btcEnv).to.match(/^BTC_WIF=\S+$/m)
-        expect(btcEnv).to.not.include('cStake')
-        expect(fs.writeFileSync.getCalls().find(c => c.args[0] === BTC_SIGNER_ENV).args[2]).to.deep.equal({ mode: 0o600 })
-        expect(fs.writeFileSync.getCalls().some(c => c.args[0] === SIGNER_ENV)).to.equal(false)
-
-        const appended = fs.appendFileSync.getCalls().map(c => c.args[1]).join('')
-        const address = /^BTC_PUBLISHER_ADDRESS=(\S+)$/m.exec(appended)[1]
-        expect(btcEnv).to.include('BTC_ADDRESS=' + address)
-        expect(address).to.not.equal('mStake')
-
-        const env = vs.getValidatorEnv()
-        expect(env.HUB_BTC_SIGNER_MODULE).to.equal('/XChainHub/operator-signer/btc-signer.js')
-        expect(env).to.not.have.property('BTC_ADDRESS')
-        expect(env).to.not.have.property('BTC_PUBKEY_HEX')
-        expect(env.BTC_ENCODER_URL).to.equal('https://encoder.xchain.io/TBTC')
-    })
+    it('adds a dedicated BTC wallet and signer, never the stake key, and the hub env names it', repairAddsDedicatedSigner)
 
     it('keeps an existing BTC signer on a second re-run', async function () {
         const fs = preBtcValidatorFs()

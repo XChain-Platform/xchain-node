@@ -83,51 +83,52 @@ describe('attest-mirror compose: ATTEST chain-response gate', function () {
     })
 })
 
+const PORTS = ['DB', 'NODE', 'TRACKER', 'DECODER', 'ENCODER', 'INDEXER', 'MINER', 'EXPLORER_HTTP', 'HUB',
+    'LTC_NODE', 'LTC_TRACKER', 'LTC_DECODER', 'LTC_ENCODER', 'LTC_INDEXER', 'LTC_MINER',
+    'DOGE_NODE', 'DOGE_TRACKER', 'DOGE_DECODER', 'DOGE_ENCODER', 'DOGE_INDEXER', 'DOGE_MINER']
+
+const made = []
+
+function runLeg (extraEnv) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-leg-rpc-'))
+    made.push(dir)
+    const stackDir = path.join(dir, 'xca71')
+    const bin = path.join(dir, 'bin')
+    const logs = path.join(dir, 'logs')
+    const seen = path.join(dir, 'seen.txt')
+    fs.mkdirSync(stackDir, { recursive: true })
+    fs.mkdirSync(bin)
+    fs.mkdirSync(logs)
+    fs.copyFileSync(RUN_LEG, path.join(dir, 'run-leg.sh'))
+    const envLines = ['RPC_USER=xca71', 'RPC_PASSWORD=pw0123', 'DB_PASSWORD=dbpw']
+    PORTS.forEach((p, i) => envLines.push(p + '_HOST_PORT=' + (50000 + i)))
+    fs.writeFileSync(path.join(stackDir, '.env'), envLines.join('\n') + '\n')
+    const stub = (name, body) => fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 })
+    stub('curl', 'exit 0')
+    stub('ssh', 'exit 97')
+    stub('docker', 'exit 97')
+    stub('npx', 'printf "%s\\n%s" "${FULLNODE_BTC_RPC_URL-UNSET}" "${XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION-UNSET}" > "' + seen + '"')
+    const env = Object.assign({}, process.env, {
+        PATH: bin + path.delimiter + process.env.PATH,
+        L004_VENUE_ROOT: dir,
+        L004_LOG_DIR: logs,
+        L004_FED_ENV: path.join(dir, 'none.env'),
+        ATTEST_MIRROR_E2E_DIR: dir,
+    }, extraEnv || {})
+    if (!extraEnv || !('FULLNODE_BTC_RPC_URL' in extraEnv)) delete env.FULLNODE_BTC_RPC_URL
+    if (!extraEnv || !(GATE_ENV in extraEnv)) delete env[GATE_ENV]
+    const result = spawnSync('bash', [path.join(dir, 'run-leg.sh'), 'leg1', '1', '41000', 'test/federation/multi_hub_node_proof.test.js'],
+        { env, encoding: 'utf8' })
+    const [url, gate] = fs.existsSync(seen) ? fs.readFileSync(seen, 'utf8').split('\n') : [null, null]
+    return { result, url, gate, log: fs.readFileSync(path.join(logs, 'leg1.log'), 'utf8') }
+}
+
 describe('attest-mirror run-leg.sh: node-proof bitcoind URL and chain-response gate', function () {
     this.timeout(30000)
 
-    const PORTS = ['DB', 'NODE', 'TRACKER', 'DECODER', 'ENCODER', 'INDEXER', 'MINER', 'EXPLORER_HTTP', 'HUB',
-        'LTC_NODE', 'LTC_TRACKER', 'LTC_DECODER', 'LTC_ENCODER', 'LTC_INDEXER', 'LTC_MINER',
-        'DOGE_NODE', 'DOGE_TRACKER', 'DOGE_DECODER', 'DOGE_ENCODER', 'DOGE_INDEXER', 'DOGE_MINER']
-
-    const made = []
     after(function () {
         for (const dir of made) fs.rmSync(dir, { recursive: true, force: true })
     })
-
-    function runLeg (extraEnv) {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-leg-rpc-'))
-        made.push(dir)
-        const stackDir = path.join(dir, 'xca71')
-        const bin = path.join(dir, 'bin')
-        const logs = path.join(dir, 'logs')
-        const seen = path.join(dir, 'seen.txt')
-        fs.mkdirSync(stackDir, { recursive: true })
-        fs.mkdirSync(bin)
-        fs.mkdirSync(logs)
-        fs.copyFileSync(RUN_LEG, path.join(dir, 'run-leg.sh'))
-        const envLines = ['RPC_USER=xca71', 'RPC_PASSWORD=pw0123', 'DB_PASSWORD=dbpw']
-        PORTS.forEach((p, i) => envLines.push(p + '_HOST_PORT=' + (50000 + i)))
-        fs.writeFileSync(path.join(stackDir, '.env'), envLines.join('\n') + '\n')
-        const stub = (name, body) => fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 })
-        stub('curl', 'exit 0')
-        stub('ssh', 'exit 97')
-        stub('docker', 'exit 97')
-        stub('npx', 'printf "%s\\n%s" "${FULLNODE_BTC_RPC_URL-UNSET}" "${XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION-UNSET}" > "' + seen + '"')
-        const env = Object.assign({}, process.env, {
-            PATH: bin + path.delimiter + process.env.PATH,
-            L004_VENUE_ROOT: dir,
-            L004_LOG_DIR: logs,
-            L004_FED_ENV: path.join(dir, 'none.env'),
-            ATTEST_MIRROR_E2E_DIR: dir,
-        }, extraEnv || {})
-        if (!extraEnv || !('FULLNODE_BTC_RPC_URL' in extraEnv)) delete env.FULLNODE_BTC_RPC_URL
-        if (!extraEnv || !(GATE_ENV in extraEnv)) delete env[GATE_ENV]
-        const result = spawnSync('bash', [path.join(dir, 'run-leg.sh'), 'leg1', '1', '41000', 'test/federation/multi_hub_node_proof.test.js'],
-            { env, encoding: 'utf8' })
-        const [url, gate] = fs.existsSync(seen) ? fs.readFileSync(seen, 'utf8').split('\n') : [null, null]
-        return { result, url, gate, log: fs.readFileSync(path.join(logs, 'leg1.log'), 'utf8') }
-    }
 
     it('hands the leg this stack\'s bitcoind RPC URL when none is set', function () {
         const { result, url } = runLeg()
