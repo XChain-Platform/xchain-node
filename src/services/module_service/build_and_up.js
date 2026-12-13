@@ -42,7 +42,7 @@ let {
 } = require('./docker_args')
 const { parsePortSpec } = require('./docker_args')
 let { attachCrossChainNetworks, verifyContainerMemoryLimit, logDockerCreateWarnings } = require('./container_networks')
-const { carryContainerEnvWithProvenance } = require('./carry_container_env')
+const { carryContainerEnvWithProvenance, neverCarryNames } = require('./carry_container_env')
 const { buildContainerRunArgs } = require('./container_run_args')
 const { getLogger } = require('../../observability/logger');
 let logger = getLogger();
@@ -366,7 +366,7 @@ async function buildAndUp(module, coin, network, overwriteContainerId = null, on
     const dir = getModuleDir(module)
     const containerPrefix = getDockerContainerImageName(module, coin, network)
     const carried = await carryContainerEnvWithProvenance(environmentVariables,
-        { reuseImage, overwriteContainerId, containerName: containerPrefix, neverCarry: ['SHUTDOWN_TIMEOUT_MS', 'HUB_ALLOW_UNAUTHENTICATED', 'HUB_API_KEY_PREVIOUS'] },
+        { reuseImage, overwriteContainerId, containerName: containerPrefix, neverCarry: neverCarryNames(module, network) },
         { execFileAsync, dropList: config.RECREATE_DROP_ENV.XCHAIN_NODE_RECREATE_DROP_ENV })
     environmentVariables = carried.env
     if (carried.droppedKeys.length) logger.info(`recreate: not carrying env names: ${carried.droppedKeys.join(', ')}`)
