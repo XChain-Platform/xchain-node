@@ -176,6 +176,10 @@ services:
       HUB_DB_SECRET: ${DB_PASSWORD}
       HUB_ALLOW_UNAUTHENTICATED: "true"
       HUB_NETWORK: regtest
+      # The mirror-era height the e2e venue commits for this gate (xchain-e2e-test
+      # attestMirrorVenue MIRROR_ERA_CHAIN_RESPONSE_HEIGHT). This stack and the venue children
+      # share one committed value, and a boot that finds it moved is refused.
+      XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION: "${XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION:-9999999999}"
       BTC_INDEXER_API_URL: http://indexer:3004
     ports:
       - "127.0.0.1:${HUB_HOST_PORT}:10000"
@@ -201,6 +205,7 @@ services:
     environment:
       INDEXER_COIN: BTC
       INDEXER_NETWORK: regtest
+      XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION: "${XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION:-9999999999}"
       INDEXER_API_PORT: 3004
       # Every host-side caller (the venue's five hubs, its indexers and the suite)
       # reaches this indexer through the published port from one source address, so
@@ -416,6 +421,7 @@ services:
     environment:
       INDEXER_COIN: LTC
       INDEXER_NETWORK: regtest
+      XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION: "${XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION:-9999999999}"
       INDEXER_API_PORT: 3004
       INDEXER_RATE_LIMIT_RPM: 99999
       INDEXER_DB_HOST: db
@@ -600,6 +606,7 @@ services:
     environment:
       INDEXER_COIN: DOGE
       INDEXER_NETWORK: regtest
+      XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION: "${XC_ATTEST_CHAIN_RESPONSE_REGTEST_ACTIVATION:-9999999999}"
       INDEXER_API_PORT: 3004
       INDEXER_RATE_LIMIT_RPM: 99999
       INDEXER_DB_HOST: db
