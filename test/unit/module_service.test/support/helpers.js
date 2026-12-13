@@ -62,6 +62,9 @@ function makeStubs() {
         // read when a claim has to move a port.
         getAllBoundHostPorts: sinon.stub().resolves(new Map()),
         probeContainerPresenceByName: sinon.stub().resolves('gone'),
+        // Reports no stamped stop settings, so the budget is the module default;
+        // the real reader runs `docker inspect` on the host.
+        getContainerStopSettings: sinon.stub().resolves(null),
         // buildx present by default → buildAndUp's BuildKit probe passes. The
         // legacy-builder tests override this with a rejection.
         checkBuildKitAvailable: sinon.stub().resolves(true)
@@ -150,7 +153,8 @@ function makeBaseProxies(stubs, configServiceStub) {
             getPublishedHostPorts: stubs.getPublishedHostPorts,
             getAllBoundHostPorts: stubs.getAllBoundHostPorts,
             checkBuildKitAvailable: stubs.checkBuildKitAvailable,
-            probeContainerPresenceByName: stubs.probeContainerPresenceByName
+            probeContainerPresenceByName: stubs.probeContainerPresenceByName,
+            getContainerStopSettings: stubs.getContainerStopSettings
         },
         './database_service': {
             setDatabaseParameters: sinon.stub().resolves(), setHubDatabaseParameters: sinon.stub().resolves()

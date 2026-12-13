@@ -23,7 +23,7 @@ let path = require('path')
 let { HUB_MODULE_NAME, XChainService, LIBRARY_BUNDLES } = require('../../config')
 let { db } = require('../../state')
 let { getModuleDir, checkIfModuleExists, getDockerContainerImageName, getDockerNetwork, getDefaultConfig, validatePort } = require('../config_service')
-let { stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, checkBuildKitAvailable } = require('../docker_service')
+let { stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, getContainerStopSettings, checkBuildKitAvailable } = require('../docker_service')
 let { stopModuleContainer, stopUnrecordedContainer, stopTimeoutArgs } = require('../stop_budget_service')
 const { shutdownTimeoutEnv } = require('../stop_budget_service')
 let { statusChanged } = require('../status_service')
@@ -51,7 +51,7 @@ function configureDependencies(dependencies) {
     ;({
         execFile, execFileAsync, fs, path, HUB_MODULE_NAME, XChainService, LIBRARY_BUNDLES, db, getModuleDir,
         checkIfModuleExists, getDockerContainerImageName, getDockerNetwork, getDefaultConfig, validatePort,
-        stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, checkBuildKitAvailable,
+        stopContainerByName, removeContainer, forceRemoveContainerByName, probeContainerPresenceByName, getContainerStopSettings, checkBuildKitAvailable,
         stopModuleContainer, stopUnrecordedContainer, stopTimeoutArgs, statusChanged, setHubDatabaseParameters, redactSecrets, config,
         goLiveGate, memoryLimitService, hubConsensusEnvGuard, rollcallWiring, readCheckoutIdentityFromDisk,
         cloneGit, resolveBundledLibRef, assertNoHostPortConflicts, resolveObservabilityEnv,
@@ -246,7 +246,8 @@ async function removeExistingContainer(context) {
         // a kill lands mid-transaction or mid-rollback on every update.
         // A container that is already gone resolves stopped:false and the
         // remove below is what tolerates that.
-        await stopModuleContainer(stopContainerByName, module, coin, network, overwriteContainerId)
+        await stopModuleContainer(stopContainerByName, module, coin, network, overwriteContainerId,
+            undefined, getContainerStopSettings)
         try {
             await removeContainer(overwriteContainerId)
         } catch { /* container may have been removed manually */ }
@@ -257,7 +258,8 @@ async function removeExistingContainer(context) {
     // onlyExecution run, or a failed registry insert). A RUNNING container may hold
     // the name too, and `docker rm -f` is SIGKILL, so it gets its budgeted stop first.
     try {
-        await stopUnrecordedContainer(probeContainerPresenceByName, stopContainerByName, module, coin, network, containerPrefix)
+        await stopUnrecordedContainer(probeContainerPresenceByName, stopContainerByName, module, coin, network, containerPrefix,
+            getContainerStopSettings)
         await forceRemoveContainerByName(containerPrefix)
     } catch { /* tolerant by design; see DockerService.forceRemoveContainerByName */ }
 }
