@@ -17,6 +17,16 @@ const {
     captureConsole, proxyquireCallThru, moduleSuite
 } = require('./support/helpers')
 
+// Stubs the recreate path's probe, stop and stop-settings read: these loads
+// call through, so a DockerService export a stub leaves out runs for real.
+function stopPathStubs(sinonApi) {
+    return {
+        probeContainerPresenceByName: sinonApi.stub().resolves('gone'),
+        stopContainerByName: sinonApi.stub().resolves({ stopped: true, seconds: 1, killed: false }),
+        getContainerStopSettings: sinonApi.stub().resolves(null)
+    }
+}
+
 moduleSuite('buildAndUp(): module-specific port/volume branches', function () {it('rejects when container ID returned is not a valid 64-char hex', async function () {
             const stubs = makeStubs()
             stubs.execFile.callsFake((cmd, args, ...rest) => {
@@ -145,7 +155,7 @@ moduleSuite('installModule(): bootstrap paths via @global proxyquire', function 
                 },
                 './config_service': configStub,
                 './status_service': { statusChanged: sinon3.stub().resolves(), getStatus: sinon3.stub().resolves({}) },
-                './docker_service': { killContainer: sinon3.stub().resolves(true), removeContainer: sinon3.stub().resolves(true), forceRemoveContainerByName: sinon3.stub().resolves(true), getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true) },
+                './docker_service': { killContainer: sinon3.stub().resolves(true), removeContainer: sinon3.stub().resolves(true), forceRemoveContainerByName: sinon3.stub().resolves(true), getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true), ...stopPathStubs(sinon3) },
                 './database_service': { setDatabaseParameters: sinon3.stub().resolves(), setHubDatabaseParameters: sinon3.stub().resolves() },
                 './bootstrap_service': {
                     utxoTrackerVolumeFreshness: utxoTrackerVolumeFreshnessStub,
@@ -202,7 +212,7 @@ moduleSuite('installModule(): bootstrap paths via @global proxyquire', function 
                 },
                 './config_service': configStub,
                 './status_service': { statusChanged: sinon3.stub().resolves(), getStatus: sinon3.stub().resolves({}) },
-                './docker_service': { killContainer: sinon3.stub().resolves(true), removeContainer: sinon3.stub().resolves(true), forceRemoveContainerByName: sinon3.stub().resolves(true), getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true) },
+                './docker_service': { killContainer: sinon3.stub().resolves(true), removeContainer: sinon3.stub().resolves(true), forceRemoveContainerByName: sinon3.stub().resolves(true), getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true), ...stopPathStubs(sinon3) },
                 './database_service': { setDatabaseParameters: setDatabaseParametersStub },
                 // Stubbed for the same reason DockerService.getPublishedHostPorts is:
                 // the real guard shells out to `docker inspect` and would read
@@ -269,7 +279,7 @@ moduleSuite('installModule(): bootstrap paths via @global proxyquire', function 
                 },
                 './config_service': configStub,
                 './status_service': { statusChanged: sinon3.stub().resolves(), getStatus: sinon3.stub().resolves({}) },
-                './docker_service': { killContainer: sinon3.stub().resolves(true), removeContainer: sinon3.stub().resolves(true), forceRemoveContainerByName: sinon3.stub().resolves(true), getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true) },
+                './docker_service': { killContainer: sinon3.stub().resolves(true), removeContainer: sinon3.stub().resolves(true), forceRemoveContainerByName: sinon3.stub().resolves(true), getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true), ...stopPathStubs(sinon3) },
                 './database_service': { setDatabaseParameters: sinon3.stub().resolves() },
                 './db_credential_drift': { assertNoDbCredentialDrift: sinon3.stub().resolves([]) },
                 './bootstrap_service': {
@@ -322,7 +332,7 @@ moduleSuite('installModule(): bootstrap paths via @global proxyquire', function 
                 },
                 './config_service': configStub,
                 './status_service': { statusChanged: sinon3.stub().resolves(), getStatus: sinon3.stub().resolves({}) },
-                './docker_service': { killContainer: killContainerStub, removeContainer: removeContainerStub, forceRemoveContainerByName: forceRemoveContainerByNameStub, getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true) },
+                './docker_service': { killContainer: killContainerStub, removeContainer: removeContainerStub, forceRemoveContainerByName: forceRemoveContainerByNameStub, getPublishedHostPorts: sinon3.stub().resolves(new Map()), checkBuildKitAvailable: sinon3.stub().resolves(true), ...stopPathStubs(sinon3) },
                 './database_service': { setDatabaseParameters: setDatabaseParametersStub, setHubDatabaseParameters: sinon3.stub().resolves() },
                 './db_credential_drift': { assertNoDbCredentialDrift: assertNoDbCredentialDriftStub },
                 './bootstrap_service': {

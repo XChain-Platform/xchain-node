@@ -232,12 +232,15 @@ function registerServiceCapabilityFallbackTests(behindNode, archive) {
             getContainerModuleVersion: async () => '0.16.0'
         })
         expect(fixed.verdict).to.equal('behind-wait')
+        // Answers the image grep as docker exec does when the field is absent.
+        const imageGrep = sinon.stub().rejects(Object.assign(new Error('Command failed'), { code: 1 }))
         const legacy = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: TRACKER, archivePath: '/x' }, {
             readBootstrapArchiveMeta: archive, readCoinNodeChainInfo: behindNode,
             probeServiceCapability: async () => null, getModuleContainer: container,
-            getContainerModuleVersion: async () => '1.0.12'
+            getContainerModuleVersion: async () => '1.0.12', runner: imageGrep
         })
         expect(legacy.verdict).to.equal('behind-refuse')
+        expect(imageGrep.calledOnceWith('docker', ['exec', 'service-cid', 'grep', '-rqs', 'node_catching_up', '/XChainUtxoTracker/src'])).to.equal(true)
         const unknownVersion = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x' }, {
             readBootstrapArchiveMeta: archive, readCoinNodeChainInfo: behindNode,
             probeServiceCapability: async () => null, getModuleContainer: container,

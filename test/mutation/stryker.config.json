@@ -27,6 +27,7 @@
     ],
     "ignore": [
       "test/unit/00_config_directory_isolation.test.js",
+      "test/unit/00_no_real_docker.test.js",
       "test/unit/peer_services.test.js"
     ],
     "no-config": true,
