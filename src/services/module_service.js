@@ -286,8 +286,7 @@ async function uninstallModule(coin, network, module) {
         logger.info("Uninstalling " + module + " (" + coin + "/" + network + ")")
         try {
             if (moduleStatus["status"]["State"]["Status"] !== "exited") {
-                await stopModuleContainer(stopContainerByName, module, coin, network, moduleStatus["container_id"],
-                    undefined, getContainerStopSettings)
+                await stopModuleContainer(stopContainerByName, module, coin, network, moduleStatus["container_id"], undefined, getContainerStopSettings)
             }
             await removeContainer(moduleStatus["container_id"])
             await statusChanged()
