@@ -118,7 +118,9 @@ function shouldRefuse(use, searchPath, cwd) {
 function refuse(file, args) {
     const argv = [String(file), ...(Array.isArray(args) ? args.map(String) : [])].join(' ')
     const stack = String(new Error().stack).split('\n').slice(3)
-    const frame = stack.find(line => !line.includes('node:') && !line.includes(__filename)) || ''
+    const external = stack.filter(line => !line.includes('node:') && !line.includes(__filename))
+    const projectRoot = path.resolve(__dirname, '..', '..') + path.sep
+    const frame = external.find(line => line.includes(projectRoot)) || external[0] || ''
     records.push({ test: runningTest || '(no test running: module load or root hook)', argv, frame: frame.trim() })
     const error = new Error(`unit tier refused a real docker call: ${argv}`)
     error.code = REFUSAL_CODE
