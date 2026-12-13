@@ -314,10 +314,12 @@ function registerCoinWalletMountTests() {
             const vs = loadValidatorService(makeFs())
             const info = vs.publicWalletInfo({
                 NETWORK: 'testnet', STAKE_ADDRESS: 'mA', STAKE_PUBKEY_HEX: '02', STAKE_WIF_SECRET: 'cSECRET',
-                DOGE_ADDRESS: 'nB', DOGE_PUBKEY_HEX: '03', DOGE_WIF_SECRET: 'cSECRET2'
+                DOGE_ADDRESS: 'nB', DOGE_PUBKEY_HEX: '03', DOGE_WIF_SECRET: 'cSECRET2',
+                BTC_PUBLISHER_ADDRESS: 'mC', BTC_PUBLISHER_PUBKEY_HEX: '04', BTC_PUBLISHER_WIF_SECRET: 'cSECRET3'
             })
             expect(JSON.stringify(info)).to.not.include('SECRET')
-            expect(info).to.deep.equal({ network: 'testnet', stakeAddress: 'mA', stakePubkeyHex: '02', dogeAddress: 'nB', dogePubkeyHex: '03' })
+            expect(info).to.deep.equal({ network: 'testnet', stakeAddress: 'mA', stakePubkeyHex: '02', dogeAddress: 'nB', dogePubkeyHex: '03',
+                btcPublisherAddress: 'mC', btcPublisherPubkeyHex: '04' })
         })
 }
 

@@ -70,6 +70,7 @@ let { ensureHubApiKey, readHubApiKey } = require('../config_service')
 let { COIN_NETWORKS, VALIDATOR_DIR, RELEASE_REF, KEY_FILE, SETTINGS_FILE, CAPS_DIR, CAPS_FILE, WALLETS_FILE, SIGNER_DIR, NETWORK_BY_P2P_PORT, P2P_PORT_BY_NETWORK, ORACLE_EPOCH_START_BY_NETWORK } = require('./validator_paths')
 let { makeCoinWallet, resolveImportedWif, readWallets, writeWalletsFile, publicWalletInfo } = require('./wallets')
 let { writeSignerDir } = require('./signer')
+let { ensureBtcPublisher } = require('./btc_signer')
 let { resolveNetwork, pubkeyFromSeedHex, defaultCapabilityConfig, isInitialized, ensureCapabilityConfigLayout, fillPublisherConfig } = require('./capability_layout')
 let { getLogger } = require('../../observability/logger')
 let logger = getLogger()
@@ -152,6 +153,7 @@ function setupWallets(network, opts) {
     if (dogeWif)  out.imported.push('DOGE')
     writeWalletsFile(network, stake, doge)
     writeSignerDir(network, doge)
+    ensureBtcPublisher(network)
     out.wallets = readWallets() || {
         NETWORK: network, STAKE_ADDRESS: stake.address, STAKE_PUBKEY_HEX: stake.pubkeyHex,
         DOGE_ADDRESS: doge.address, DOGE_PUBKEY_HEX: doge.pubkeyHex
@@ -166,6 +168,8 @@ function reportWallets(walletInfo, network, verb) {
     logger.info('  Wallets ' + verb + '. Fund these two addresses:')
     logger.info('    stake / fees   (' + coins.stakeCoin + ') : ' + walletInfo.stakeAddress)
     logger.info('    price + anchor (' + coins.dogeCoin  + ') : ' + walletInfo.dogeAddress)
+    if (walletInfo.btcPublisherAddress)
+        logger.info('    attest publish (' + coins.stakeCoin + ') : ' + walletInfo.btcPublisherAddress)
 }
 
 function repairInitializedValidator(opts, hubApiKey) {
@@ -188,7 +192,12 @@ function repairInitializedValidator(opts, hubApiKey) {
     }
 
     const w = setupWallets(network, opts)
-    const walletInfo = publicWalletInfo(w.wallets)
+    const btcAdded = w.generated ? null : ensureBtcPublisher(network)
+    const walletInfo = publicWalletInfo(readWallets() || w.wallets)
+    if (btcAdded) {
+        logger.info('  BTC publisher: generated now at ' + btcAdded + '. Fund it: from the chain-era')
+        logger.info('                 response height the hub publishes attestation responses on BTC.')
+    }
     if (w.generated) {
         ensureCapabilityConfigLayout()
         fillPublisherConfig(walletInfo)
@@ -372,6 +381,7 @@ function configureDependencies(dependencies) {
         SIGNER_DIR, NETWORK_BY_P2P_PORT, P2P_PORT_BY_NETWORK,
         ORACLE_EPOCH_START_BY_NETWORK, makeCoinWallet, resolveImportedWif,
         readWallets, writeWalletsFile, publicWalletInfo, writeSignerDir,
+        ensureBtcPublisher,
         resolveNetwork, pubkeyFromSeedHex, defaultCapabilityConfig, isInitialized,
         ensureCapabilityConfigLayout, fillPublisherConfig, getLogger, logger
     } = dependencies)

@@ -166,8 +166,25 @@ function publicWalletInfo(wallets) {
         stakeAddress:    wallets.STAKE_ADDRESS || null,
         stakePubkeyHex:  wallets.STAKE_PUBKEY_HEX || null,
         dogeAddress:     wallets.DOGE_ADDRESS || null,
-        dogePubkeyHex:   wallets.DOGE_PUBKEY_HEX || null
+        dogePubkeyHex:   wallets.DOGE_PUBKEY_HEX || null,
+        btcPublisherAddress:   wallets.BTC_PUBLISHER_ADDRESS || null,
+        btcPublisherPubkeyHex: wallets.BTC_PUBLISHER_PUBKEY_HEX || null
     }
+}
+
+// Record the BTC publisher wallet in the wallets backup. Appended, never rewritten,
+// so a validator from before it existed keeps every line it had; the file is 0600
+// already and an append keeps its mode.
+function appendBtcPublisherWallet(btc) {
+    const lines = [
+        '# BTC_PUBLISHER_* is the wallet the hub spends from to publish chain-era ATTEST responses on BTC.',
+        'BTC_PUBLISHER_ADDRESS=' + btc.address,
+        'BTC_PUBLISHER_PUBKEY_HEX=' + btc.pubkeyHex,
+        'BTC_PUBLISHER_WIF_SECRET=' + btc.wif,
+        ''
+    ].join('\n')
+    fs.appendFileSync(WALLETS_FILE, lines, { mode: 0o600 })
+    fs.chmodSync(WALLETS_FILE, 0o600)
 }
 
 function writeWalletsFile(network, stake, doge) {
@@ -193,4 +210,4 @@ function configureDependencies(dependencies) {
     ;({ fs, childProcess, config, WALLETS_FILE, isRegularFile } = dependencies)
 }
 
-module.exports = { loadSdk, makeCoinWallet, promptSecret, resolveImportedWif, parseEnvText, readWallets, publicWalletInfo, writeWalletsFile, configureDependencies }
+module.exports = { loadSdk, makeCoinWallet, promptSecret, resolveImportedWif, parseEnvText, readWallets, publicWalletInfo, writeWalletsFile, appendBtcPublisherWallet, configureDependencies }
