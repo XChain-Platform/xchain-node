@@ -18,6 +18,7 @@
 
 const { SHARED_REGTEST_GATE_ARMS } = require('../../config/regtest_gate_arms')
 const { REGTEST_ACTIVATION_KEY } = require('../../utils/regtest_activations')
+const { ORIGIN_INDEXER_HOST_VARS, networkScopedName, pickOriginIndexerHostValue } = require('./origin_indexer_env')
 
 let config, peers, logger, readSecretHostEnv, Coin, Network, CoinTickerSymbol, XChainService
 let HUB_MODULE_NAME, EXPLORER_MODULE_NAME, getDockerContainerImageName
@@ -57,6 +58,22 @@ function configureE2e(defaultValues, module, coin, network) {
         }
         if (config.HUB_API_KEY !== undefined && config.HUB_API_KEY !== "") {
             defaultValues.HUB_API_KEY = config.HUB_API_KEY
+        }
+    }
+}
+
+// A host value must not reach an indexer of another network, so the origin-indexer names are read per network
+// (origin_indexer_env.js). A skipped plain value is logged once per name, never with the value.
+const warnedOriginSkips = new Set()
+function passOriginIndexerHostEnv(defaultValues, network) {
+    for (const varName of ORIGIN_INDEXER_HOST_VARS) {
+        const { value, skipped } = pickOriginIndexerHostValue(varName, network, readSecretHostEnv)
+        if (value !== undefined) defaultValues[varName] = value
+        if (skipped && !warnedOriginSkips.has(varName)) {
+            warnedOriginSkips.add(varName)
+            logger.warn(varName + " is set in the host environment without a network suffix and is not passed to a " +
+                network + " xchain-indexer. Set " + networkScopedName(varName, network) + ", or put " + varName +
+                " in the coin config file for " + network + ".")
         }
     }
 }
@@ -105,16 +122,7 @@ function configureIndexerBeforeHubKey(defaultValues, module, network) {
                 defaultValues[varName] = config.INDEXER_GENESIS_ENV[varName]
             }
         }
-        const originIndexerPassthroughVars = [
-            "BTC_INDEXER_URL", "LTC_INDEXER_URL", "DOGE_INDEXER_URL",
-            "BTC_INDEXER_API_KEY", "LTC_INDEXER_API_KEY", "DOGE_INDEXER_API_KEY"
-        ]
-        for (const varName of originIndexerPassthroughVars) {
-            const value = readSecretHostEnv(varName)
-            if (value !== undefined && value !== "") {
-                defaultValues[varName] = value
-            }
-        }
+        passOriginIndexerHostEnv(defaultValues, network)
         const rollcallPassthroughVars = ["DOGE_INDEXER_API_URL", "DOGE_INDEXER_API_KEY"]
         if (network === Network.REGTEST) rollcallPassthroughVars.push(...SHARED_REGTEST_GATE_ARMS,
                                                                       "HUB_SYNC_ANCHOR_ATTEST_GRACE_S",

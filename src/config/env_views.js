@@ -34,6 +34,11 @@ const {
 
 const ENV_STYLE_NAME = /^[A-Z][A-Z0-9_]*$/
 
+// The suffixed host names an indexer reads for its own network (BTC_INDEXER_URL_TESTNET and the like).
+const ORIGIN_INDEXER_SCOPED_NAMES = [
+    "BTC_INDEXER_URL", "LTC_INDEXER_URL", "DOGE_INDEXER_URL", "BTC_INDEXER_API_KEY", "LTC_INDEXER_API_KEY"
+].flatMap(name => ["TESTNET", "MAINNET"].map(network => name + "_" + network))
+
 // Views over a list of names: export name -> [label, declared names].
 const LIST_VIEWS = {
     // The hub's host passthrough (ConfigService HUB_PASSTHROUGH_VARS), plus the
@@ -41,7 +46,7 @@ const LIST_VIEWS = {
     // DOGE_INDEXER_API_URL as an alias source for DOGE_INDEXER_URL.
     HUB_PASSTHROUGH_ENV: ['hub passthrough', [
         "HUB_API_KEY", "HUB_API_KEY_PREVIOUS", "HUB_FEED_API_KEY", "BTC_INDEXER_URL", "LTC_INDEXER_URL", "DOGE_INDEXER_URL", "DOGE_INDEXER_API_URL",
-        "BTC_INDEXER_API_KEY", "LTC_INDEXER_API_KEY", "DOGE_INDEXER_API_KEY",
+        "BTC_INDEXER_API_KEY", "LTC_INDEXER_API_KEY", "DOGE_INDEXER_API_KEY", ...ORIGIN_INDEXER_SCOPED_NAMES,
         "CHECKPOINT_ENABLED", "CHECKPOINT_INTERVAL_BLOCKS", "CHECKPOINT_CONFIRMATIONS",
         "CHECKPOINT_POLL_MS", "CHECKPOINT_ROUND_TIMEOUT_MS", "CHECKPOINT_CHAINS",
         "ANCHOR_ENABLED", "ANCHOR_INTERVAL_MS", "ANCHOR_MATCH_BATCH_SIZE", "ANCHOR_MAX_BATCH",
