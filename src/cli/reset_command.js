@@ -29,6 +29,7 @@ function registerReset(program, deps, resetHubCheckpoints) {
         .option('--db-container <name>', 'Run the database steps on this MariaDB container, for a stack this CLI did not install; finds its services by container name and skips the hub and explorer config push (xchain-decoder and xchain-indexer only)')
         .option('--check', 'With --db-container: check the server, its root login (or, without one, the stack\'s own database users and their grants) and the target databases, then stop before anything is stopped or changed')
         .option('--with-capabilities', 'With hub-checkpoints: also rebuild capability_snapshots on every rail hub and in the indexer mirrors, for an indexer held on capability rows no hub checkpoint can prove')
+        .option('--with-validator-state', 'With hub-checkpoints: back up and rebuild validator, reward, archive and price-ingest state')
         .action(async (service, chain, network, options) => {
             if (options && options.check && !options.dbContainer) {
                 process.stderr.write('reset: --check needs --db-container\n')
@@ -36,6 +37,10 @@ function registerReset(program, deps, resetHubCheckpoints) {
             }
             if (options && options.withCapabilities && service !== 'hub-checkpoints') {
                 process.stderr.write('reset: --with-capabilities applies to hub-checkpoints only\n')
+                return process.exit(1)
+            }
+            if (options && options.withValidatorState && service !== 'hub-checkpoints') {
+                process.stderr.write('reset: --with-validator-state applies to hub-checkpoints only\n')
                 return process.exit(1)
             }
             if (service === 'hub-checkpoints') {
@@ -47,8 +52,11 @@ function registerReset(program, deps, resetHubCheckpoints) {
                     process.stderr.write('reset: hub-checkpoints does not take a chain or network\n')
                     return process.exit(1)
                 }
-                const completed = await resetHubCheckpoints(!!(options && options.yes), deps.hubCheckpointDependencies,
-                    { withCapabilities: !!(options && options.withCapabilities) })
+                const resetOptions = { withCapabilities: !!(options && options.withCapabilities) }
+                if (options && options.withValidatorState) resetOptions.withValidatorState = true
+                const completed = await resetHubCheckpoints(
+                    !!(options && options.yes), deps.hubCheckpointDependencies, resetOptions
+                )
                 return process.exit(completed ? 0 : 1)
             }
             if (service !== 'hub-checkpoints' && (!chain || !network)) {
