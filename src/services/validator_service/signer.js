@@ -361,5 +361,5 @@ function configureDependencies(dependencies) {
 module.exports = {
     SIGNER_TEMPLATE, writeSignerDir, signerDirExists, ensureSignerModulesMountpoint,
     getSignerMountDir, getSignerHostDir, getActiveSignerFile, stripJsComments,
-    signerModuleExportsBroadcast, configureDependencies
+    signerModuleExportsBroadcast, encoderKeyLines, configureDependencies
 }

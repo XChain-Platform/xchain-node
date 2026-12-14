@@ -20,6 +20,7 @@ const { execFileSync, spawnSync } = require('node:child_process')
 const { resolveBase, selectFastTests } = require('../ci_fast_select')
 
 const ROOT = path.resolve(__dirname, '../..')
+const DOCKER_GUARD = 'test/unit/00_no_real_docker.test.js'
 
 function git(args) {
     return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' })
@@ -95,16 +96,22 @@ describe('bin/ci_fast_select.js', () => {
         }
     })
 
+    it('runs the docker guard first in every unit selection and in none that widens', () => {
+        const plan = select(['src/utils/command_lock.js'])
+        assert.deepStrictEqual(plan.tests[0], { group: 'unit', file: DOCKER_GUARD })
+        assert.deepStrictEqual(select(['package.json']).tests, [])
+    })
+
     it('widens when a consensus entry point requires the changed module', () => {
         const plan = select(['src/state.js'])
         assert.strictEqual(plan.consensus, true)
         assert.ok(plan.reasons.some((reason) => reason.includes('src/services/bootstrap_service.js')))
     })
 
-    it('selects nothing for documentation alone', () => {
+    it('selects only the docker guard for documentation alone', () => {
         const plan = select(['README.md'])
         assert.strictEqual(plan.consensus, false)
-        assert.deepStrictEqual(plan.tests, [])
+        assert.deepStrictEqual(files(plan), [DOCKER_GUARD])
         assert.deepStrictEqual(plan.reasons, [])
     })
 
@@ -118,7 +125,7 @@ describe('bin/ci_fast_select.js', () => {
         const changed = 'test/integration/config_pipeline.test.js'
         const plan = select([changed])
         assert.strictEqual(plan.consensus, false)
-        assert.deepStrictEqual(plan.tests, [])
+        assert.deepStrictEqual(files(plan), [DOCKER_GUARD])
         assert.ok(plan.reasons.includes(`deferred: ${changed}`))
     })
 

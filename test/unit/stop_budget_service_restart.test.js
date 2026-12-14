@@ -142,6 +142,16 @@ describe('stopUnrecordedContainer()', function () {
         }
     })
 
+    it('reads the stop settings through the reader it is given', async function () {
+        const stop = cleanStop()
+        const read = sinon.stub().resolves({ stopTimeout: 300, shutdownTimeoutMs: null })
+        const outcome = await sbs.stopUnrecordedContainer(sinon.stub().resolves('exists'), stop, 'xchain-decoder', 'bitcoin', 'mainnet', NAME, read)
+        expect(read.calledOnceWith(NAME)).to.equal(true)
+        expect(require('../../src/services/docker_service').getContainerStopSettings.called).to.equal(false)
+        expect(stop.calledOnceWith(NAME, 300)).to.equal(true)
+        expect(outcome.budget).to.equal(300)
+    })
+
     it('stops nothing when docker confirms the name is free', async function () {
         const stop = cleanStop()
         const outcome = await sbs.stopUnrecordedContainer(sinon.stub().resolves('gone'), stop, 'xchain-decoder', 'bitcoin', 'mainnet', NAME)

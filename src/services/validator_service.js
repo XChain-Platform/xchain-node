@@ -82,16 +82,21 @@ const {
     WALLETS_FILE, SIGNER_DIR, SIGNER_FILE, SIGNER_ENV_FILE, SIGNER_MODULES_DIR,
     SIGNER_CONTAINER_DIR, SIGNER_CONTAINER_PATH, NETWORK_BY_P2P_PORT,
     P2P_PORT_BY_NETWORK, ORACLE_EPOCH_START_BY_NETWORK, COIN_NETWORKS,
-    PUBLIC_ENCODER_BASE, isRegularFile
+    PUBLIC_ENCODER_BASE, isRegularFile,
+    BTC_SIGNER_BASENAME, BTC_SIGNER_ENV_BASENAME, BTC_SIGNER_CONTAINER_PATH
 } = validatorPaths
 
 const wallets = require('./validator_service/wallets.js')
 wallets.configureDependencies({ fs, childProcess, config, WALLETS_FILE, isRegularFile })
-const { loadSdk, makeCoinWallet, promptSecret, resolveImportedWif, readWallets, publicWalletInfo, writeWalletsFile } = wallets
+const { loadSdk, makeCoinWallet, promptSecret, resolveImportedWif, readWallets, publicWalletInfo, writeWalletsFile, appendBtcPublisherWallet } = wallets
 
 const signer = require('./validator_service/signer.js')
 signer.configureDependencies({ fs, path, config, SIGNER_DIR, SIGNER_FILE, SIGNER_ENV_FILE, COIN_NETWORKS, PUBLIC_ENCODER_BASE, isRegularFile, SIGNER_MODULES_DIR })
-const { writeSignerDir, getSignerMountDir, getSignerHostDir, getActiveSignerFile, signerModuleExportsBroadcast } = signer
+const { writeSignerDir, signerDirExists, getSignerMountDir, getSignerHostDir, getActiveSignerFile, signerModuleExportsBroadcast, encoderKeyLines } = signer
+
+const btcSigner = require('./validator_service/btc_signer.js')
+btcSigner.configureDependencies({ fs, path, config, SIGNER_DIR, COIN_NETWORKS, PUBLIC_ENCODER_BASE, isRegularFile, BTC_SIGNER_BASENAME, BTC_SIGNER_ENV_BASENAME, BTC_SIGNER_CONTAINER_PATH, encoderKeyLines, getSignerMountDir, signerDirExists, makeCoinWallet, appendBtcPublisherWallet })
+const { ensureBtcPublisher, getBtcSignerContainerPath } = btcSigner
 
 const capabilityLayout = require('./validator_service/capability_layout.js')
 capabilityLayout.configureDependencies({ fs, crypto, NETWORK_BY_P2P_PORT, COIN_NETWORKS, SIGNER_CONTAINER_DIR, KEY_FILE, SETTINGS_FILE, CAPS_DIR, CAPS_FILE, LEGACY_CAPS_FILE, isRegularFile, VALIDATOR_DIR, CAPS_BASENAME, getLogger, logger })
@@ -103,11 +108,11 @@ function signValidatorKeyProof(fields, expectedPubkey) {
 }
 
 const init = require('./validator_service/init_validator.js')
-init.configureDependencies({ fs, crypto, ensureHubApiKey, readHubApiKey, COIN_NETWORKS, VALIDATOR_DIR, RELEASE_REF, KEY_FILE, SETTINGS_FILE, CAPS_DIR, CAPS_FILE, WALLETS_FILE, SIGNER_DIR, NETWORK_BY_P2P_PORT, P2P_PORT_BY_NETWORK, ORACLE_EPOCH_START_BY_NETWORK, makeCoinWallet, resolveImportedWif, readWallets, writeWalletsFile, publicWalletInfo, writeSignerDir, resolveNetwork, pubkeyFromSeedHex, defaultCapabilityConfig, isInitialized, ensureCapabilityConfigLayout, fillPublisherConfig, getLogger, logger })
+init.configureDependencies({ fs, crypto, ensureHubApiKey, readHubApiKey, COIN_NETWORKS, VALIDATOR_DIR, RELEASE_REF, KEY_FILE, SETTINGS_FILE, CAPS_DIR, CAPS_FILE, WALLETS_FILE, SIGNER_DIR, NETWORK_BY_P2P_PORT, P2P_PORT_BY_NETWORK, ORACLE_EPOCH_START_BY_NETWORK, makeCoinWallet, resolveImportedWif, readWallets, writeWalletsFile, publicWalletInfo, writeSignerDir, ensureBtcPublisher, resolveNetwork, pubkeyFromSeedHex, defaultCapabilityConfig, isInitialized, ensureCapabilityConfigLayout, fillPublisherConfig, getLogger, logger })
 const { initValidator } = init
 
 const settings = require('./validator_service/validator_settings.js')
-settings.configureDependencies({ fs, config, SETTINGS_FILE, KEY_FILE, CAPS_CONTAINER_PATH, SIGNER_CONTAINER_PATH, COIN_NETWORKS, PUBLIC_ENCODER_BASE, VALIDATOR_DIR, CAPS_FILE, LEGACY_CAPS_FILE, isRegularFile, CAPS_DIR, isInitialized, ensureCapabilityConfigLayout, assertCapsDirIsolated, readWallets, publicWalletInfo, getSignerMountDir })
+settings.configureDependencies({ fs, config, SETTINGS_FILE, KEY_FILE, CAPS_CONTAINER_PATH, SIGNER_CONTAINER_PATH, COIN_NETWORKS, PUBLIC_ENCODER_BASE, VALIDATOR_DIR, CAPS_FILE, LEGACY_CAPS_FILE, isRegularFile, CAPS_DIR, isInitialized, ensureCapabilityConfigLayout, assertCapsDirIsolated, readWallets, publicWalletInfo, getSignerMountDir, getBtcSignerContainerPath })
 const { getValidatorSettings, getValidatorEnv, validatorModeReport, getCapabilityConfigHostPath, describeCapabilityConfigPath, getCapabilityConfigMountDir } = settings
 
 const drift = require('./validator_service/capability_drift.js')
