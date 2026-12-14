@@ -27,6 +27,13 @@ const { statusChanged } = require('../services/status_service')
 const { askMariadbRootPassword } = require('../services/database_service')
 const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
 const { tableExistsForNamesSql } = require('../db/information_schema')
+const {
+    VALIDATOR_STATE_TABLES,
+    prepareHubStateStorage,
+    prepareValidatorStateReset,
+    finishValidatorStateReset,
+    printValidatorStateSummary
+} = require('./reset_hub_validator_state')
 
 const HUB_CHECKPOINT_TABLES = Object.freeze([
     'state_checkpoints', 'snapshot_checkpoints', 'anchor_published_checkpoints'
@@ -35,10 +42,6 @@ const MIRROR_CHECKPOINT_TABLE = 'state_checkpoints'
 // --with-capabilities: an indexer holds each mirrored capability row until a hub
 // checkpoint proves it, so rows no checkpoint can prove wedge it for good.
 const CAPABILITY_TABLE = 'capability_snapshots'
-const VALIDATOR_STATE_TABLES = Object.freeze([
-    'validators', 'validator_capabilities', 'validator_rewards',
-    'anchor_reward_attestations', 'anchor_published_archives', 'price_ingest_watermarks'
-])
 const execFileAsync = promisify(execFile)
 const hubCheckpointDefaults = {
     execFileAsync,
@@ -129,22 +132,6 @@ async function databaseTool(stack, script, database, table, deps, query, extraAr
 const PROBE_TABLE = 'exec mariadb -u root -N -B -e "$3"'
 const REBUILD_TABLE = 'f=$(mktemp) || exit 1; trap \'rm -f "$f"\' EXIT; '
     + 'mariadb-dump -u root --no-data "$1" "$2" >"$f" && mariadb -u root "$1" <"$f"'
-const DUMP_VALIDATOR_STATE = 'exec mariadb-dump -u root --single-transaction --routines --triggers --hex-blob "$@"'
-const COUNT_UNARCHIVED_REWARDS = 'SELECT COUNT(*) FROM validator_rewards AS rewards '
-    + 'WHERE rewards.batch_seq IS NOT NULL AND NOT EXISTS '
-    + '(SELECT 1 FROM anchor_published_archives AS archives WHERE archives.batch_seq = rewards.batch_seq)'
-const MOVE_STATE_FILES = [
-    'set -eu',
-    'for source do',
-    '  if [ -e "$source" ]; then',
-    '    target="$source.pre-validator-reset-$RESET_STAMP"',
-    '    suffix=0',
-    '    while [ -e "$target" ]; do suffix=$((suffix + 1)); target="$source.pre-validator-reset-$RESET_STAMP.$suffix"; done',
-    '    mv -- "$source" "$target"',
-    '    printf "%s -> %s\\n" "$source" "$target"',
-    '  fi',
-    'done'
-].join('\n')
 
 async function tablePresent(stack, database, table, deps) {
     const checkedDatabase = safeDatabaseName(database, 'checkpoint database')
@@ -178,124 +165,6 @@ function resetTables(withCapabilities, withValidatorState = false) {
     }
 }
 
-function datedStamp(value) {
-    return value.toISOString().replace(/[-:.]/g, '')
-}
-
-function resolvedHubStatePaths(env, deps) {
-    const dataDir = env.HUB_DATA_DIR || '/XChainHub/data'
-    return [
-        env.ANCHOR_DEADLETTER_PATH || deps.path.posix.join(dataDir, 'anchor-publish.deadletter.jsonl'),
-        env.ANCHOR_SPEND_STATE_PATH || deps.path.posix.join(dataDir, 'spend-state', 'StateAnchorPublisher.json')
-    ].map(value => deps.path.posix.resolve(value))
-}
-
-async function prepareHubStateStorage(hub, env, deps) {
-    const id = hub.ID || dockerName(hub)
-    const mountResult = await deps.execFileAsync('docker', [
-        'inspect', '--type', 'container', '--format', '{{json .Mounts}}', id
-    ])
-    const imageResult = await deps.execFileAsync('docker', [
-        'inspect', '--type', 'container', '--format', '{{.Config.Image}}', id
-    ])
-    let mounts
-    try { mounts = JSON.parse(commandOutput(mountResult).trim()) } catch { mounts = null }
-    const image = commandOutput(imageResult).trim()
-    if (!Array.isArray(mounts) || !image) {
-        throw new Error(`reset hub-checkpoints: could not resolve persisted hub storage for ${dockerName(hub)}`)
-    }
-    const destinations = mounts.map(mount => deps.path.posix.resolve(String(mount && mount.Destination || '')))
-    const paths = resolvedHubStatePaths(env, deps)
-    for (const statePath of paths) {
-        const covered = destinations.some(destination => destination !== '/' &&
-            (statePath === destination || statePath.startsWith(destination + '/')))
-        if (!covered) {
-            throw new Error(`reset hub-checkpoints: ${statePath} is not on a mounted hub volume; nothing was stopped`)
-        }
-    }
-    return { hub, image, paths }
-}
-
-function backupText(chunks) {
-    const sections = chunks.map(({ database, dump }) => [
-        `-- xchain-node database: ${database}`,
-        `CREATE DATABASE IF NOT EXISTS \`${database}\`;`,
-        `USE \`${database}\`;`,
-        dump.trim(),
-        `-- xchain-node end database: ${database}`
-    ].join('\n'))
-    return ['-- xchain-node validator-state backup v1', ...sections, ''].join('\n')
-}
-
-function verifyBackupText(text, databases) {
-    if (!String(text).trim()) throw new Error('validator-state backup is empty')
-    if (!String(text).startsWith('-- xchain-node validator-state backup v1\n')) {
-        throw new Error('validator-state backup header is not parseable')
-    }
-    for (const database of databases) {
-        if (!text.includes(`-- xchain-node database: ${database}\n`) ||
-            !text.includes(`\n-- xchain-node end database: ${database}`)) {
-            throw new Error(`validator-state backup is missing a complete ${database} section`)
-        }
-    }
-    for (const table of VALIDATOR_STATE_TABLES) {
-        if (!text.includes('`' + table + '`')) {
-            throw new Error(`validator-state backup is missing table ${table}`)
-        }
-    }
-}
-
-async function dumpValidatorState(stack, database, deps) {
-    const id = stack.database.ID || dockerName(stack.database)
-    const command = ['sh', '-c', DUMP_VALIDATOR_STATE, 'sh', database, ...VALIDATOR_STATE_TABLES]
-    const result = await deps.execFileAsync('docker', dockerMariadbArgs(id, command), {
-        env: mariadbEnv(deps.mariadbPassword), maxBuffer: 1024 * 1024 * 1024
-    })
-    const dump = commandOutput(result)
-    if (!dump.trim()) throw new Error(`validator-state backup for ${database} is empty`)
-    for (const table of VALIDATOR_STATE_TABLES) {
-        if (!dump.includes('`' + table + '`')) {
-            throw new Error(`validator-state backup for ${database} is missing table ${table}`)
-        }
-    }
-    return dump
-}
-
-async function writeValidatorStateBackup(stacks, deps) {
-    const chunks = []
-    for (const stack of stacks) {
-        for (const database of stack.hubDatabases) {
-            chunks.push({ database, dump: await dumpValidatorState(stack, database, deps) })
-        }
-    }
-    const text = backupText(chunks)
-    const databases = chunks.map(chunk => chunk.database)
-    verifyBackupText(text, databases)
-    await deps.fs.promises.mkdir(deps.backupDir, { recursive: true, mode: 0o700 })
-    const base = `hub-validator-state-${datedStamp(deps.now())}`
-    let backupPath = null
-    for (let suffix = 0; suffix < 1000; suffix++) {
-        const candidate = deps.path.join(deps.backupDir, base + (suffix ? `-${suffix}` : '') + '.sql')
-        try {
-            await deps.fs.promises.writeFile(candidate, text, { flag: 'wx', mode: 0o600 })
-            backupPath = candidate
-            break
-        } catch (err) {
-            if (!err || err.code !== 'EEXIST') throw err
-        }
-    }
-    if (!backupPath) throw new Error('reset hub-checkpoints: could not allocate a fresh validator-state backup path')
-    await deps.fs.promises.chmod(backupPath, 0o600)
-    const [saved, stat] = await Promise.all([
-        deps.fs.promises.readFile(backupPath, 'utf8'), deps.fs.promises.stat(backupPath)
-    ])
-    if (!stat.isFile() || stat.size < 1 || (stat.mode & 0o777) !== 0o600) {
-        throw new Error(`reset hub-checkpoints: validator-state backup failed verification at ${backupPath}`)
-    }
-    verifyBackupText(saved, databases)
-    return backupPath
-}
-
 async function queryCount(stack, database, table, query, deps) {
     const result = await databaseTool(stack, PROBE_TABLE, database, table, deps, query)
     const answer = commandOutput(result).trim()
@@ -303,45 +172,6 @@ async function queryCount(stack, database, table, query, deps) {
         throw new Error(`reset hub-checkpoints: invalid row count for ${database}.${table}: ${JSON.stringify(answer)}`)
     }
     return Number(answer)
-}
-
-async function validatorStateCounts(stacks, deps) {
-    const counts = []
-    for (const stack of stacks) {
-        for (const database of stack.hubDatabases) {
-            for (const table of VALIDATOR_STATE_TABLES) {
-                counts.push({ database, table, count: await queryCount(
-                    stack, database, table, `SELECT COUNT(*) FROM \`${table}\``, deps
-                ) })
-            }
-        }
-    }
-    return counts
-}
-
-async function unarchivedRewardCount(stacks, deps) {
-    let count = 0
-    for (const stack of stacks) {
-        for (const database of stack.hubDatabases) {
-            count += await queryCount(stack, database, 'validator_rewards', COUNT_UNARCHIVED_REWARDS, deps)
-        }
-    }
-    return count
-}
-
-async function moveValidatorStateFiles(stacks, deps) {
-    const stamp = datedStamp(deps.now())
-    const moved = []
-    for (const stack of stacks) {
-        for (const storage of stack.hubStateStorage) {
-            const id = storage.hub.ID || dockerName(storage.hub)
-            const args = ['run', '--rm', '--volumes-from', id, '--entrypoint', 'sh',
-                '--env', `RESET_STAMP=${stamp}`, storage.image, '-c', MOVE_STATE_FILES, 'sh', ...storage.paths]
-            const result = await deps.execFileAsync('docker', args)
-            moved.push(...commandOutput(result).split(/\r?\n/).filter(Boolean))
-        }
-    }
-    return moved
 }
 
 // Every hub table must exist before anything stops, on the CLI's hub and each peer alike.
@@ -469,18 +299,6 @@ async function restoreAfterPreWipeFailure(err, stopped, deps) {
     throw err
 }
 
-function printValidatorStateSummary(report) {
-    console.log('Validator-state reset summary:')
-    console.log(`  Tables: ${VALIDATOR_STATE_TABLES.join(', ')}`)
-    for (const before of report.before) {
-        const after = report.after.find(item => item.database === before.database && item.table === before.table)
-        console.log(`  ${before.database}.${before.table}: ${before.count} -> ${after ? after.count : 'unknown'}`)
-    }
-    console.log(`  Backup: ${report.backupPath}`)
-    console.log(`  Moved files: ${report.moved.length ? report.moved.join('; ') : '(none present)'}`)
-    console.log('  Likely next command: xchain-node validator status')
-}
-
 function stackHubs(stacks) {
     return stacks.flatMap(stack => [stack.hub].concat(stack.peers))
 }
@@ -554,17 +372,7 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
     let validatorReport = null
     if (tables.withValidatorState) {
         try {
-            const backup = deps.writeValidatorStateBackup || writeValidatorStateBackup
-            const backupPath = await backup(stacks, deps)
-            const before = await validatorStateCounts(stacks, deps)
-            const unarchived = await unarchivedRewardCount(stacks, deps)
-            if (unarchived > 0) {
-                throw new Error(
-                    `reset hub-checkpoints: refusing --with-validator-state because ${unarchived} validator_rewards row(s) ` +
-                    'have batch_seq values absent from anchor_published_archives'
-                )
-            }
-            validatorReport = { backupPath, before, after: [], moved: [] }
+            validatorReport = await prepareValidatorStateReset(stacks, deps, queryCount)
         } catch (err) {
             return restoreAfterPreWipeFailure(err, hubs.concat(mirrors), deps)
         }
@@ -572,14 +380,7 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
     try {
         await rebuildCheckpointTables(stacks, tables, deps)
         if (tables.withValidatorState) {
-            validatorReport.after = await validatorStateCounts(stacks, deps)
-            const nonempty = validatorReport.after.filter(item => item.count !== 0)
-            if (nonempty.length > 0) {
-                throw new Error('reset hub-checkpoints: rebuilt validator-state tables are not empty: ' +
-                    nonempty.map(item => `${item.database}.${item.table}=${item.count}`).join(', '))
-            }
-            const moveFiles = deps.moveValidatorStateFiles || moveValidatorStateFiles
-            validatorReport.moved = await moveFiles(stacks, deps)
+            await finishValidatorStateReset(stacks, validatorReport, deps, queryCount)
         }
     } catch (err) {
         return leaveTargetsDown(err, hubs.concat(mirrors), targets, deps)
