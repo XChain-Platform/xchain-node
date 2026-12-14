@@ -42,6 +42,47 @@ function memoryFs(events) {
     }
 }
 
+function dockerExecutor(state) {
+    return async (command, args) => {
+        assert.equal(command, 'docker')
+        if (args[0] === 'ps') return { stdout: state.containers.map(row => JSON.stringify(row)).join('\n') }
+        if (args[0] === 'inspect') {
+            if (args[4] === '{{json .Config.Env}}') return { stdout: '["HUB_DB_NAME=Hub_A"]' }
+            if (args[4] === '{{json .Mounts}}') {
+                return { stdout: '[{"Type":"volume","Destination":"/XChainHub/data"}]' }
+            }
+            if (args[4] === '{{.Config.Image}}') return { stdout: 'rail-xchain-hub:latest\n' }
+        }
+        if (args[0] === 'exec') {
+            const script = args[6], database = args[8], table = args[9], query = args[10]
+            state.databaseCalls.push({ script, database, table, query })
+            if (query && query.includes('information_schema.TABLES')) return { stdout: '1\n' }
+            if (script.includes('single-transaction')) {
+                state.events.push('backup-dump')
+                return { stdout: VALIDATOR_TABLES.map(name => `CREATE TABLE \`${name}\` (id BIGINT);`).join('\n') }
+            }
+            if (query && query.includes('NOT EXISTS')) return { stdout: String(state.unarchived) + '\n' }
+            if (query && query.startsWith('SELECT COUNT(*) FROM `')) {
+                return { stdout: String(state.rows.get(table)) + '\n' }
+            }
+            if (script.includes('mariadb-dump')) {
+                state.events.push('clear:' + table)
+                if (state.rows.has(table)) state.rows.set(table, 0)
+                return { stdout: '' }
+            }
+        }
+        if (args[0] === 'run') {
+            state.runCalls.push(args)
+            state.events.push('move-files')
+            return { stdout: [
+                '/XChainHub/data/anchor-publish.deadletter.jsonl -> /XChainHub/data/anchor-publish.deadletter.jsonl.pre-validator-reset-20261214T120000000Z',
+                '/XChainHub/data/spend-state/StateAnchorPublisher.json -> /XChainHub/data/spend-state/StateAnchorPublisher.json.pre-validator-reset-20261214T120000000Z'
+            ].join('\n') + '\n' }
+        }
+        throw new Error('unexpected docker call: ' + args.join(' '))
+    }
+}
+
 function harness({ unarchived = 0 } = {}) {
     const events = []
     const databaseCalls = []
@@ -52,44 +93,9 @@ function harness({ unarchived = 0 } = {}) {
         { ID: 'rail-hub-id', Names: 'rail-xchain-hub', State: 'running' },
         { ID: 'rail-db-id', Names: 'rail-database', State: 'running' }
     ]
-    const execFileAsync = async (command, args) => {
-        assert.equal(command, 'docker')
-        if (args[0] === 'ps') return { stdout: containers.map(row => JSON.stringify(row)).join('\n') }
-        if (args[0] === 'inspect') {
-            if (args[4] === '{{json .Config.Env}}') return { stdout: '["HUB_DB_NAME=Hub_A"]' }
-            if (args[4] === '{{json .Mounts}}') {
-                return { stdout: '[{"Type":"volume","Destination":"/XChainHub/data"}]' }
-            }
-            if (args[4] === '{{.Config.Image}}') return { stdout: 'rail-xchain-hub:latest\n' }
-        }
-        if (args[0] === 'exec') {
-            const script = args[6], database = args[8], table = args[9], query = args[10]
-            databaseCalls.push({ script, database, table, query })
-            if (query && query.includes('information_schema.TABLES')) return { stdout: '1\n' }
-            if (script.includes('single-transaction')) {
-                events.push('backup-dump')
-                return { stdout: VALIDATOR_TABLES.map(name => `CREATE TABLE \`${name}\` (id BIGINT);`).join('\n') }
-            }
-            if (query && query.includes('NOT EXISTS')) return { stdout: String(unarchived) + '\n' }
-            if (query && query.startsWith('SELECT COUNT(*) FROM `')) {
-                return { stdout: String(rows.get(table)) + '\n' }
-            }
-            if (script.includes('mariadb-dump')) {
-                events.push('clear:' + table)
-                if (rows.has(table)) rows.set(table, 0)
-                return { stdout: '' }
-            }
-        }
-        if (args[0] === 'run') {
-            runCalls.push(args)
-            events.push('move-files')
-            return { stdout: [
-                '/XChainHub/data/anchor-publish.deadletter.jsonl -> /XChainHub/data/anchor-publish.deadletter.jsonl.pre-validator-reset-20261214T120000000Z',
-                '/XChainHub/data/spend-state/StateAnchorPublisher.json -> /XChainHub/data/spend-state/StateAnchorPublisher.json.pre-validator-reset-20261214T120000000Z'
-            ].join('\n') + '\n' }
-        }
-        throw new Error('unexpected docker call: ' + args.join(' '))
-    }
+    const execFileAsync = dockerExecutor({
+        containers, databaseCalls, events, rows, runCalls, unarchived
+    })
     const dependencies = {
         NODE_PREFIX: 'rail',
         HUB_MODULE_NAME: 'xchain-hub',
