@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-14
+
+### Added
+
+- Validator setup provisions a dedicated BTC publisher signer with its own env file.
+
+### Changed
+
+- Host indexer origin URLs and keys stay on their own network.
+- The attest mirror LTC and DOGE indexers receive the BTC indexer endpoint.
+- Release pull requests pass the release branch as the sibling ref.
+
+### Fixed
+
+- The unit tier refuses a real docker binary and names the calling project.
+
 ## [1.0.2] - 2026-12-10
 
 ### Security
