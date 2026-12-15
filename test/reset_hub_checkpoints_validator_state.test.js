@@ -150,6 +150,18 @@ test('flag on verifies a mode-600 backup before it clears validator state', asyn
     for (const table of VALIDATOR_TABLES) assert.match(backups[0][1].text, new RegExp('`' + table + '`'))
 })
 
+test('row counts pass the hub database as the mariadb client default', async () => {
+    const state = harness()
+    assert.equal(await quietReset(state, { withValidatorState: true }), true)
+
+    const counts = state.databaseCalls.filter(call => call.query && call.query.startsWith('SELECT COUNT(*) FROM `'))
+    assert.ok(counts.length > 0)
+    for (const call of counts) {
+        assert.equal(call.database, 'Hub_A')
+        assert.match(call.script, /mariadb -u root -N -B "\$1" -e "\$3"/)
+    }
+})
+
 test('flag on refuses a counted validator reward batch missing from the archive', async () => {
     const state = harness({ unarchived: 3 })
     await assert.rejects(
