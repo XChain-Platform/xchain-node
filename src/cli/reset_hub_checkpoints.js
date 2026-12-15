@@ -18,6 +18,8 @@
 const { execFile } = require('child_process')
 const { promisify } = require('util')
 const readline = require('readline')
+const fs = require('fs')
+const path = require('path')
 const config = require('../config')
 const dockerService = require('../services/docker_service')
 const { stopModuleContainer } = require('../services/stop_budget_service')
@@ -25,6 +27,13 @@ const { statusChanged } = require('../services/status_service')
 const { askMariadbRootPassword } = require('../services/database_service')
 const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
 const { tableExistsForNamesSql } = require('../db/information_schema')
+const {
+    VALIDATOR_STATE_TABLES,
+    prepareHubStateStorage,
+    prepareValidatorStateReset,
+    finishValidatorStateReset,
+    printValidatorStateSummary
+} = require('./reset_hub_validator_state')
 
 const HUB_CHECKPOINT_TABLES = Object.freeze([
     'state_checkpoints', 'snapshot_checkpoints', 'anchor_published_checkpoints'
@@ -36,6 +45,10 @@ const CAPABILITY_TABLE = 'capability_snapshots'
 const execFileAsync = promisify(execFile)
 const hubCheckpointDefaults = {
     execFileAsync,
+    fs,
+    path,
+    now: () => new Date(),
+    backupDir: path.join(config.dataDir, 'backups', 'hub-checkpoints'),
     readline,
     stopContainer: dockerService.stopContainer,
     startContainer: dockerService.startContainer,
@@ -108,14 +121,17 @@ async function containerEnvironment(container, deps) {
     }).filter(Boolean))
 }
 // The password rides MYSQL_PWD through docker exec -e, never argv (utils/docker_mariadb.js).
-async function databaseTool(stack, script, database, table, deps, query) {
+async function databaseTool(stack, script, database, table, deps, query, extraArgs = [], execOptions = {}) {
     const id = stack.database.ID || dockerName(stack.database)
     const command = ['sh', '-c', script, 'sh', database, table]
     if (query !== undefined) command.push(query)
+    command.push(...extraArgs)
     return deps.execFileAsync('docker', dockerMariadbArgs(id, command),
-        { env: mariadbEnv(deps.mariadbPassword) })
+        { ...execOptions, env: mariadbEnv(deps.mariadbPassword) })
 }
 const PROBE_TABLE = 'exec mariadb -u root -N -B -e "$3"'
+// Pass the database as the client default because the count SQL names only a table.
+const COUNT_TABLE = 'exec mariadb -u root -N -B "$1" -e "$3"'
 const REBUILD_TABLE = 'f=$(mktemp) || exit 1; trap \'rm -f "$f"\' EXIT; '
     + 'mariadb-dump -u root --no-data "$1" "$2" >"$f" && mariadb -u root "$1" <"$f"'
 
@@ -141,14 +157,29 @@ async function tablePresent(stack, database, table, deps) {
     throw new Error(`reset hub-checkpoints: unexpected answer checking ${target} (${detail}); nothing was stopped`)
 }
 
-function resetTables(withCapabilities) {
+function resetTables(withCapabilities, withValidatorState = false) {
     const extra = withCapabilities ? [CAPABILITY_TABLE] : []
-    return { hub: HUB_CHECKPOINT_TABLES.concat(extra), mirror: [MIRROR_CHECKPOINT_TABLE].concat(extra) }
+    const validatorState = withValidatorState ? VALIDATOR_STATE_TABLES : []
+    return {
+        hub: HUB_CHECKPOINT_TABLES.concat(extra, validatorState),
+        mirror: [MIRROR_CHECKPOINT_TABLE].concat(extra),
+        withValidatorState
+    }
+}
+
+async function queryCount(stack, database, table, query, deps) {
+    const result = await databaseTool(stack, COUNT_TABLE, database, table, deps, query)
+    const answer = commandOutput(result).trim()
+    if (!/^\d+$/.test(answer)) {
+        throw new Error(`reset hub-checkpoints: invalid row count for ${database}.${table}: ${JSON.stringify(answer)}`)
+    }
+    return Number(answer)
 }
 
 // Every hub table must exist before anything stops, on the CLI's hub and each peer alike.
 async function prepareHubDatabases(stack, tables, deps) {
     stack.hubDatabases = []
+    stack.hubStateStorage = []
     for (const hub of [stack.hub].concat(stack.peers)) {
         const env = await containerEnvironment(hub, deps)
         const database = safeDatabaseName(env.HUB_DB_NAME, `${dockerName(hub)} HUB_DB_NAME`)
@@ -158,6 +189,9 @@ async function prepareHubDatabases(stack, tables, deps) {
             }
         }
         stack.hubDatabases.push(database)
+        if (tables.withValidatorState) {
+            stack.hubStateStorage.push(await prepareHubStateStorage(hub, env, deps))
+        }
     }
 }
 
@@ -257,6 +291,16 @@ async function abortBeforeAnyWipe(kind, err, stopped, deps) {
     return false
 }
 
+async function restoreAfterPreWipeFailure(err, stopped, deps) {
+    const failures = []
+    await startContainers(stopped, failures, deps)
+    if (stopped.length > 0) await refreshStatus(deps)
+    if (failures.length > 0) {
+        err.message += `. STILL DOWN, start by hand: ${failures.join(', ')}`
+    }
+    throw err
+}
+
 function stackHubs(stacks) {
     return stacks.flatMap(stack => [stack.hub].concat(stack.peers))
 }
@@ -309,7 +353,7 @@ async function rebuildCheckpointTables(stacks, tables, deps) {
 async function resetHubCheckpoints(force, overrides = {}, options = {}) {
     const deps = { ...hubCheckpointDefaults, ...overrides }
     if (deps.EXTERNAL_DB) throw new Error('reset hub-checkpoints requires Docker-managed rail databases')
-    const tables = resetTables(!!options.withCapabilities)
+    const tables = resetTables(!!options.withCapabilities, !!options.withValidatorState)
     deps.mariadbPassword = await deps.rootPassword()
     const listed = await deps.execFileAsync('docker', ['ps', '-a', '--no-trunc', '--format', '{{json .}}'])
     const stacks = railStacks(parseContainerList(listed), deps)
@@ -327,8 +371,19 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
         return abortBeforeAnyWipe('a checkpoint mirror', err, mirrors.concat(hubs), deps)
     }
     const targets = stackHubs(stacks).concat(stacks.flatMap(stack => stack.mirrors))
+    let validatorReport = null
+    if (tables.withValidatorState) {
+        try {
+            validatorReport = await prepareValidatorStateReset(stacks, deps, queryCount)
+        } catch (err) {
+            return restoreAfterPreWipeFailure(err, hubs.concat(mirrors), deps)
+        }
+    }
     try {
         await rebuildCheckpointTables(stacks, tables, deps)
+        if (tables.withValidatorState) {
+            await finishValidatorStateReset(stacks, validatorReport, deps, queryCount)
+        }
     } catch (err) {
         return leaveTargetsDown(err, hubs.concat(mirrors), targets, deps)
     }
@@ -338,6 +393,7 @@ async function resetHubCheckpoints(force, overrides = {}, options = {}) {
     }
     await refreshStatus(deps)
     if (restartFailures.length) throw new Error('Services failed to restart: ' + restartFailures.join(', '))
+    if (validatorReport) printValidatorStateSummary(validatorReport)
     return true
 }
 
