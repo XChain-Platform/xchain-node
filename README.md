@@ -4,8 +4,8 @@
 # XChain Platform Node
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.3-blue" alt="Version">
-  <img src="https://img.shields.io/badge/tests-5%2C483%2B%20passing-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/version-1.0.4-blue" alt="Version">
+  <img src="https://img.shields.io/badge/tests-5%2C485%2B%20passing-brightgreen" alt="Tests">
   <img src="https://img.shields.io/badge/node-%3E%3D22-green" alt="Node">
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License">
 </p>
@@ -178,7 +178,7 @@ Turn it off with any of: `--no-telemetry` on any command (sticks for future runs
 | `npm run test:integration` | Integration tests (155 tests) |
 | `npm run test:smoke` | Smoke tests (159 tests) |
 | `npm run test:boundary` | Boundary condition tests (61 tests) |
-| `npm run test:security` | Security tests (236 tests) |
+| `npm run test:security` | Security tests (238 tests) |
 | `npm run test:e2e` | End-to-end tests (58 tests) |
 | `npm run test:fuzz` | Fuzz tests (265 tests) |
 | `npm run test:chaos` | Chaos engineering tests (121 tests) |
