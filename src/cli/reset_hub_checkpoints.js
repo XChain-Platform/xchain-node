@@ -130,6 +130,8 @@ async function databaseTool(stack, script, database, table, deps, query, extraAr
         { ...execOptions, env: mariadbEnv(deps.mariadbPassword) })
 }
 const PROBE_TABLE = 'exec mariadb -u root -N -B -e "$3"'
+// Pass the database as the client default because the count SQL names only a table.
+const COUNT_TABLE = 'exec mariadb -u root -N -B "$1" -e "$3"'
 const REBUILD_TABLE = 'f=$(mktemp) || exit 1; trap \'rm -f "$f"\' EXIT; '
     + 'mariadb-dump -u root --no-data "$1" "$2" >"$f" && mariadb -u root "$1" <"$f"'
 
@@ -166,7 +168,7 @@ function resetTables(withCapabilities, withValidatorState = false) {
 }
 
 async function queryCount(stack, database, table, query, deps) {
-    const result = await databaseTool(stack, PROBE_TABLE, database, table, deps, query)
+    const result = await databaseTool(stack, COUNT_TABLE, database, table, deps, query)
     const answer = commandOutput(result).trim()
     if (!/^\d+$/.test(answer)) {
         throw new Error(`reset hub-checkpoints: invalid row count for ${database}.${table}: ${JSON.stringify(answer)}`)
