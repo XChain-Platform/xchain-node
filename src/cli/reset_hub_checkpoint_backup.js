@@ -6,22 +6,20 @@
 'use strict'
 
 const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
+const {
+    CHECKPOINT_DUMP_FLAGS,
+    CHECKPOINT_DUMP_HEADER,
+    CHECKPOINT_DUMP_TRAILER,
+    checkpointDumpInsertPrefix,
+    checkpointDumpDatabaseSql,
+    checkpointDumpCountDetail
+} = require('../db/checkpoint_reset')
 const { datedStamp } = require('./reset_hub_validator_state')
 const { dockerName, queryCount } = require('./reset_hub_checkpoint_database')
 const { checkpointPlan } = require('./reset_hub_checkpoint_targets')
 
-const DUMP_FLAGS = Object.freeze([
-    '--single-transaction',
-    '--skip-extended-insert',
-    '--no-create-info=false',
-    '--complete-insert',
-    '--hex-blob',
-    '--skip-comments',
-    '--skip-dump-date'
-])
-
 function countDumpInserts(text, table) {
-    const prefix = `INSERT INTO \`${table}\``
+    const prefix = checkpointDumpInsertPrefix(table)
     return String(text).split(/\r?\n/).filter(line => line.startsWith(prefix)).length
 }
 
@@ -76,13 +74,13 @@ function externalDefaultsText(external) {
 
 async function dumpCheckpointDatabase(group, defaultsPath, deps) {
     if (deps.EXTERNAL_DB) {
-        const args = [`--defaults-extra-file=${defaultsPath}`, ...DUMP_FLAGS,
+        const args = [`--defaults-extra-file=${defaultsPath}`, ...CHECKPOINT_DUMP_FLAGS,
             group.database, ...group.tables]
         return captureSpawn(deps.mariadbDumpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }, deps)
     }
     const id = group.stack.database.ID || dockerName(group.stack.database)
     const args = dockerMariadbArgs(id, [
-        'mariadb-dump', '-u', 'root', ...DUMP_FLAGS, group.database, ...group.tables
+        'mariadb-dump', '-u', 'root', ...CHECKPOINT_DUMP_FLAGS, group.database, ...group.tables
     ])
     const options = { env: mariadbEnv(deps.mariadbPassword), stdio: ['ignore', 'pipe', 'pipe'] }
     return captureSpawn('docker', args, options, deps)
@@ -95,7 +93,7 @@ async function allocateBackupFile(deps) {
         const candidate = deps.path.join(deps.backupDir, base + (suffix ? `-${suffix}` : '') + '.sql')
         try {
             await deps.fs.promises.writeFile(candidate,
-                '-- xchain-node hub-checkpoints backup v1\nSET FOREIGN_KEY_CHECKS = 0;\n',
+                CHECKPOINT_DUMP_HEADER,
                 { flag: 'wx', mode: 0o600 })
             return candidate
         } catch (err) {
@@ -136,7 +134,7 @@ function verifyDumpCounts(group, dump, counts) {
         if (inserts !== item.count) {
             throw new Error(
                 `reset hub-checkpoints: backup row-count mismatch for ${item.database}.${item.table}: `
-                + `COUNT(*)=${item.count}, INSERT rows=${inserts}`
+                + checkpointDumpCountDetail(item.count, inserts)
             )
         }
     }
@@ -153,7 +151,7 @@ async function appendDatabaseDump(backupPath, group, defaultsPath, counts, deps)
     verifyDumpCounts(group, dump, counts)
     await deps.fs.promises.appendFile(backupPath, [
         `-- xchain-node database: ${group.database}`,
-        `USE \`${group.database}\`;`,
+        checkpointDumpDatabaseSql(group.database),
         dump.trim(),
         `-- xchain-node end database: ${group.database}`,
         ''
@@ -198,7 +196,7 @@ async function writeCheckpointBackup(stacks, tables, deps) {
         for (const group of groups) {
             await appendDatabaseDump(backupPath, group, defaultsPath, counts, deps)
         }
-        await deps.fs.promises.appendFile(backupPath, 'SET FOREIGN_KEY_CHECKS = 1;\n')
+        await deps.fs.promises.appendFile(backupPath, CHECKPOINT_DUMP_TRAILER)
     } finally {
         if (defaultsPath) deps.fs.unlinkSync(defaultsPath)
     }
