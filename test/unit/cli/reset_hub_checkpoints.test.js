@@ -84,7 +84,8 @@ function makeHarness({ failHub = null, probe = null } = {}) {
         stopModuleContainer: (...args) => args[0](args[4]),
         getContainerStopSettings: sinon.stub().resolves(null),
         statusChanged,
-        rootPassword: async () => 'root-pw'
+        rootPassword: async () => 'root-pw',
+        writeCheckpointBackup: async () => ({ path: '/backups/test.sql' })
     }
     return { events, databaseCalls, dependencies, statusChanged }
 }
@@ -209,7 +210,8 @@ function makeForeignHarness({ containers, refuse = null, refusal = 'reject', pro
         stopModuleContainer: (...args) => args[0](args[4]),
         getContainerStopSettings: sinon.stub().resolves(null),
         statusChanged: sinon.stub().resolves(),
-        rootPassword: async () => 'root-pw'
+        rootPassword: async () => 'root-pw',
+        writeCheckpointBackup: async () => ({ path: '/backups/test.sql' })
     }
     return { calls, stops, starts, rebuilds, dependencies }
 }

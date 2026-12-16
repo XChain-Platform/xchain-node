@@ -33,6 +33,7 @@ function harness(listing, prefix) {
         stopModuleContainer: async (stop, service, a, b, id) => { stops.push(nameOf(id)) },
         startContainer: async (id) => { starts.push(nameOf(id)) },
         statusChanged: async () => {},
+        writeCheckpointBackup: async () => ({ path: '/backups/test.sql' }),
         execFileAsync: async (command, args) => {
             if (args[0] === 'ps') return { stdout: listing.map(c => JSON.stringify(c)).join('\n') }
             if (args[0] === 'inspect') {
