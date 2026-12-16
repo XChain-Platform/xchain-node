@@ -121,7 +121,15 @@ function containerNames(containers) {
     return containers.map(dockerName)
 }
 
-async function leaveTargetsDown(err, stopped, targets, deps) {
+function validatorRecoveryLines(report) {
+    if (!report) return []
+    return [
+        `  Validator-state backup: ${report.backupPath}`,
+        `  Moved validator-state files: ${report.moved.length ? report.moved.join('; ') : '(none)'}`
+    ]
+}
+
+async function leaveTargetsDown(err, stopped, targets, deps, validatorReport) {
     const stoppedServices = containerNames(stopped)
     const manualStart = containerNames(targets)
     const stoppedNames = new Set(stoppedServices)
@@ -131,6 +139,7 @@ async function leaveTargetsDown(err, stopped, targets, deps) {
         `Reset hub-checkpoints rebuild failed: ${detail}`,
         `  Services stopped by this run: ${stoppedServices.join(', ') || '(none)'}`,
         `  Target services already down: ${alreadyDown.join(', ') || '(none)'}`,
+        ...validatorRecoveryLines(validatorReport),
         'Start these by hand only after rerunning reset hub-checkpoints to completion'
     ].join('\n')
     const failure = err instanceof Error ? err : new Error(detail)
@@ -245,6 +254,7 @@ async function prepareResetBackup(stacks, tables, stopped, deps) {
         try {
             validatorReport = await prepareValidatorStateReset(
                 stacks, deps, validatorQueryCount, checkpointBackup.path)
+            console.log(`Validator-state backup: ${validatorReport.backupPath}`)
         } catch (err) {
             await restoreAfterPreWipeFailure(err, stopped, deps)
         }
@@ -260,13 +270,18 @@ async function finishReset(stacks, tables, stopped, validatorReport, deps) {
             await finishValidatorStateReset(stacks, validatorReport, deps, validatorQueryCount)
         }
     } catch (err) {
-        return leaveTargetsDown(err, stopped, targets, deps)
+        return leaveTargetsDown(err, stopped, targets, deps, validatorReport)
     }
     const restartFailures = []
     await startContainers(stopped, restartFailures, deps)
     if (restartFailures.length > 0) console.log(`  STILL DOWN, start by hand: ${restartFailures.join(', ')}`)
     await refreshStatus(deps)
-    if (restartFailures.length) throw new Error('Services failed to restart: ' + restartFailures.join(', '))
+    if (restartFailures.length) {
+        throw new Error([
+            'Services failed to restart: ' + restartFailures.join(', '),
+            ...validatorRecoveryLines(validatorReport)
+        ].join('\n'))
+    }
     if (validatorReport) printValidatorStateSummary(validatorReport)
     return true
 }

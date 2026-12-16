@@ -92,16 +92,20 @@ async function unarchivedRewardCount(stacks, deps, queryCount) {
     return count
 }
 
-async function moveValidatorStateFiles(stacks, deps) {
+async function moveValidatorStateFiles(stacks, deps, moved = []) {
     const stamp = datedStamp(deps.now())
-    const moved = []
     for (const stack of stacks) {
         for (const storage of stack.hubStateStorage) {
             const id = storage.hub.ID || dockerName(storage.hub)
             const args = ['run', '--rm', '--volumes-from', id, '--entrypoint', 'sh',
                 '--env', `RESET_STAMP=${stamp}`, storage.image, '-c', MOVE_STATE_FILES, 'sh', ...storage.paths]
-            const result = await deps.execFileAsync('docker', args)
-            moved.push(...commandOutput(result).split(/\r?\n/).filter(Boolean))
+            try {
+                const result = await deps.execFileAsync('docker', args)
+                moved.push(...commandOutput(result).split(/\r?\n/).filter(Boolean))
+            } catch (err) {
+                moved.push(...commandOutput(err).split(/\r?\n/).filter(Boolean))
+                throw err
+            }
         }
     }
     return moved
@@ -127,7 +131,8 @@ async function finishValidatorStateReset(stacks, report, deps, queryCount) {
             nonempty.map(item => `${item.database}.${item.table}=${item.count}`).join(', '))
     }
     const moveFiles = deps.moveValidatorStateFiles || moveValidatorStateFiles
-    report.moved = await moveFiles(stacks, deps)
+    const moved = await moveFiles(stacks, deps, report.moved)
+    if (moved !== report.moved) report.moved.push(...moved)
 }
 
 function printValidatorStateSummary(report) {
