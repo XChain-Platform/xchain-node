@@ -32,6 +32,7 @@
 // before concatenation so a malformed or hostile identifier fails loud instead
 // of altering the statement.
 const SAFE_IDENTIFIER = /^[A-Za-z0-9_]+$/
+const SAFE_IDENTIFIER_CHARACTERS = new Set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_')
 
 // Validate a value destined to be used as a bare/quoted MariaDB identifier.
 // Returns the value unchanged when safe; throws an actionable (value-free)
@@ -39,7 +40,9 @@ const SAFE_IDENTIFIER = /^[A-Za-z0-9_]+$/
 // the value, but identifiers are not secrets and passwords must be escaped, not
 // validated, so keep passwords out of this function entirely.
 function assertSafeDbIdentifier(value, kind = 'identifier') {
-    if (typeof value !== 'string' || !SAFE_IDENTIFIER.test(value)) {
+    if (typeof value !== 'string' ||
+        Object.keys(value).some(index => !SAFE_IDENTIFIER_CHARACTERS.has(value[index])) ||
+        !SAFE_IDENTIFIER.test(value)) {
         throw new Error('Unsafe MariaDB ' + kind + ': must match [A-Za-z0-9_]+')
     }
     return value
