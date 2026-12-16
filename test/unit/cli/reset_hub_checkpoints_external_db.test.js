@@ -68,24 +68,28 @@ function completedProcess(stdout, code = 0, stderr = '') {
     return child
 }
 
-function harness({ extraMirrors = [], failDump = false, countOverrides = {} } = {}) {
-    const events = []
-    const nativeCalls = []
-    const containers = [
+function externalContainers(extraMirrors) {
+    return [
         row('rail-xchain-hub'),
         row('rail-bitcoin-mainnet-xchain-indexer'),
         ...extraMirrors.map(name => row('rail-' + name + '-xchain-indexer')),
         row('rail-xchain-explorer')
     ]
-    const environments = {
+}
+
+function externalEnvironments() {
+    return {
         'rail-xchain-hub-id': ['HUB_DB_NAME=Rail_Hub'],
         'rail-bitcoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Bitcoin_Mainnet_Indexer'],
         'rail-dogecoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Dogecoin_Mainnet_Indexer'],
         'rail-litecoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Litecoin_Mainnet_Indexer'],
         'rail-bitcoin-testnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Bitcoin_Testnet_Indexer']
     }
+}
+
+function nativeExecutor(events, countOverrides) {
     const rows = new Map()
-    const fs = memoryFs(events)
+    const nativeCalls = []
     const executeNativeMariaDbCommand = async (external, sql) => {
         nativeCalls.push({ database: external.database, sql })
         if (Array.isArray(sql)) {
@@ -110,6 +114,10 @@ function harness({ extraMirrors = [], failDump = false, countOverrides = {} } = 
         }
         throw new Error('unexpected native SQL: ' + sql)
     }
+    return { executeNativeMariaDbCommand, nativeCalls }
+}
+
+function dockerExecutor(containers, environments, events) {
     const execFileAsync = async (command, args) => {
         expect(command).to.equal('docker')
         if (args[0] === 'ps') return { stdout: containers.map(value => JSON.stringify(value)).join('\n') }
@@ -126,8 +134,11 @@ function harness({ extraMirrors = [], failDump = false, countOverrides = {} } = 
         }
         throw new Error('unexpected docker call: ' + args.join(' '))
     }
-    const spawnCalls = []
-    const spawn = (command, args) => {
+    return execFileAsync
+}
+
+function dumpSpawner(fs, events, spawnCalls, failDump) {
+    return (command, args) => {
         const defaultsPath = args[0].slice('--defaults-extra-file='.length)
         const defaults = fs.files.get(defaultsPath)
         spawnCalls.push({ command, args, defaultsPath, defaults: { ...defaults } })
@@ -140,6 +151,17 @@ function harness({ extraMirrors = [], failDump = false, countOverrides = {} } = 
         ].join('\n')).join('\n') + '\n'
         return completedProcess(output, failDump ? 2 : 0, failDump ? 'forced dump failure' : '')
     }
+}
+
+function harness({ extraMirrors = [], failDump = false, countOverrides = {} } = {}) {
+    const events = []
+    const containers = externalContainers(extraMirrors)
+    const environments = externalEnvironments()
+    const fs = memoryFs(events)
+    const { executeNativeMariaDbCommand, nativeCalls } = nativeExecutor(events, countOverrides)
+    const execFileAsync = dockerExecutor(containers, environments, events)
+    const spawnCalls = []
+    const spawn = dumpSpawner(fs, events, spawnCalls, failDump)
     const dependencies = {
         NODE_PREFIX: 'rail',
         HUB_MODULE_NAME: 'xchain-hub',
@@ -172,7 +194,7 @@ async function quietReset(state, options) {
     finally { console.log = original }
 }
 
-describe('reset hub-checkpoints external MariaDB', function () {
+describe('reset hub-checkpoints external MariaDB backup', function () {
     it('spawns the host dump with a temporary mode-600 defaults file and no password argv', async function () {
         const state = harness()
         expect(await quietReset(state, {})).to.equal(true)
@@ -192,7 +214,9 @@ describe('reset hub-checkpoints external MariaDB', function () {
         expect(state.events.filter(event => event === 'defaults-unlink')).to.have.length(1)
         expect([...state.fs.files.keys()].some(file => file.endsWith('.defaults-extra'))).to.equal(false)
     })
+})
 
+describe('reset hub-checkpoints external MariaDB table set', function () {
     it('backs up before clearing the exact with-capabilities and validator-state table set', async function () {
         const state = harness()
         expect(await quietReset(state, { withCapabilities: true, withValidatorState: true })).to.equal(true)
@@ -234,7 +258,9 @@ describe('reset hub-checkpoints external MariaDB', function () {
         expect(rebuilt).to.not.match(/capability|validator|reward|archive|watermark/)
         expect(state.events).to.include('backup-write')
     })
+})
 
+describe('reset hub-checkpoints external MariaDB safeguards', function () {
     it('dry-runs with row counts without stopping, backing up, or changing data', async function () {
         const state = harness()
         expect(await quietReset(state, {
@@ -274,7 +300,9 @@ describe('reset hub-checkpoints external MariaDB', function () {
             expect([...state.fs.files.keys()].some(file => file.endsWith('.defaults-extra'))).to.equal(false)
         }
     })
+})
 
+describe('reset hub-checkpoints external MariaDB mirror scope', function () {
     it('--mirror-chains limits indexers and databases while retaining the scoped explorer', async function () {
         const state = harness({ extraMirrors: [
             'dogecoin-mainnet', 'litecoin-mainnet', 'bitcoin-testnet'
