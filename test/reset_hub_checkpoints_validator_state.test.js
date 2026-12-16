@@ -65,6 +65,7 @@ function dockerExecutor(state) {
                 return { stdout: String(state.rows.has(table) ? state.rows.get(table) : 1) + '\n' }
             }
             if (script.includes('mariadb-dump')) {
+                if (state.failRebuild) throw new Error('rebuild failed')
                 state.events.push('clear:' + table)
                 if (state.rows.has(table)) state.rows.set(table, 0)
                 return { stdout: '' }
@@ -73,6 +74,11 @@ function dockerExecutor(state) {
         if (args[0] === 'run') {
             state.runCalls.push(args)
             state.events.push('move-files')
+            if (state.failMove) {
+                const error = new Error('move failed')
+                error.stdout = '/XChainHub/data/anchor-publish.deadletter.jsonl -> /XChainHub/data/anchor-publish.deadletter.jsonl.pre-validator-reset-20261214T120000000Z\n'
+                throw error
+            }
             return { stdout: [
                 '/XChainHub/data/anchor-publish.deadletter.jsonl -> /XChainHub/data/anchor-publish.deadletter.jsonl.pre-validator-reset-20261214T120000000Z',
                 '/XChainHub/data/spend-state/StateAnchorPublisher.json -> /XChainHub/data/spend-state/StateAnchorPublisher.json.pre-validator-reset-20261214T120000000Z'
@@ -105,7 +111,7 @@ function spawnExecutor(state) {
     }
 }
 
-function harness({ unarchived = 0 } = {}) {
+function harness({ failMove = false, failRebuild = false, failRestart = false, unarchived = 0 } = {}) {
     const events = []
     const databaseCalls = []
     const runCalls = []
@@ -116,7 +122,7 @@ function harness({ unarchived = 0 } = {}) {
         { ID: 'rail-db-id', Names: 'rail-database', State: 'running' }
     ]
     const state = {
-        containers, databaseCalls, events, rows, runCalls, unarchived
+        containers, databaseCalls, events, failMove, failRebuild, rows, runCalls, unarchived
     }
     const execFileAsync = dockerExecutor(state)
     const dependencies = {
@@ -127,7 +133,11 @@ function harness({ unarchived = 0 } = {}) {
         execFileAsync,
         spawn: spawnExecutor(state),
         stopContainer: async (id) => { events.push('stop:' + id); return true },
-        startContainer: async (id) => { events.push('start:' + id); return true },
+        startContainer: async (id) => {
+            events.push('start:' + id)
+            if (failRestart) throw new Error('restart failed')
+            return true
+        },
         stopModuleContainer: (...args) => args[0](args[4]),
         getContainerStopSettings: async () => null,
         statusChanged: async () => {},
@@ -145,6 +155,19 @@ async function quietReset(state, options) {
     console.log = () => {}
     try { return await resetHubCheckpoints(true, state.dependencies, options) }
     finally { console.log = original }
+}
+
+async function capturedReset(state, options) {
+    const original = console.log
+    const lines = []
+    console.log = (...args) => lines.push(args.join(' '))
+    try {
+        return { result: await resetHubCheckpoints(true, state.dependencies, options), lines }
+    } catch (error) {
+        return { error, lines }
+    } finally {
+        console.log = original
+    }
 }
 
 test('flag off backs up and keeps the reset limited to checkpoint tables', async () => {
@@ -209,4 +232,25 @@ test('flag on renames both persisted files without deleting either source', asyn
     assert.doesNotMatch(helperScript, /\brm\b|unlink/)
     assert.ok(state.runCalls[0].includes('/XChainHub/data/anchor-publish.deadletter.jsonl'))
     assert.ok(state.runCalls[0].includes('/XChainHub/data/spend-state/StateAnchorPublisher.json'))
+})
+
+test('rebuild failure reports the validator backup path', async () => {
+    const outcome = await capturedReset(harness({ failRebuild: true }), { withValidatorState: true })
+
+    assert.match(outcome.error.message, /Validator-state backup: \/backups\/hub-checkpoints-20261214T120000000Z\.sql/)
+    assert.ok(outcome.lines.includes('Validator-state backup: /backups/hub-checkpoints-20261214T120000000Z.sql'))
+})
+
+test('file move failure reports the backup and files moved before the failure', async () => {
+    const outcome = await capturedReset(harness({ failMove: true }), { withValidatorState: true })
+
+    assert.match(outcome.error.message, /Validator-state backup: \/backups\/hub-checkpoints-20261214T120000000Z\.sql/)
+    assert.match(outcome.error.message, /Moved validator-state files: .*anchor-publish\.deadletter\.jsonl/)
+})
+
+test('restart failure reports the validator backup and moved files', async () => {
+    const outcome = await capturedReset(harness({ failRestart: true }), { withValidatorState: true })
+
+    assert.match(outcome.error.message, /Validator-state backup: \/backups\/hub-checkpoints-20261214T120000000Z\.sql/)
+    assert.match(outcome.error.message, /Moved validator-state files: .*anchor-publish\.deadletter\.jsonl/)
 })
