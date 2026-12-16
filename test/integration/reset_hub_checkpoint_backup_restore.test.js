@@ -272,105 +272,101 @@ function normalized(value) {
     return value
 }
 
+function createPasswordFile() {
+    fs.mkdirSync(SCRATCH, { recursive: true, mode: 0o700 })
+    fs.chmodSync(SCRATCH, 0o700)
+    const passwordPath = path.join(SCRATCH,
+        `mariadb-root-${process.pid}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}`)
+    const password = crypto.randomBytes(32).toString('hex')
+    fs.writeFileSync(passwordPath, password + '\n', { flag: 'wx', mode: 0o600 })
+    expect(fs.statSync(passwordPath).mode & 0o777).to.equal(0o600)
+    return { passwordPath, password }
+}
+
+function startMariaDb(passwordPath) {
+    const containerId = docker([
+        'run', '--rm', '-d',
+        '--mount', `type=bind,src=${passwordPath},dst=/run/secrets/root-password,readonly`,
+        '--env', 'MARIADB_ROOT_PASSWORD_FILE=/run/secrets/root-password',
+        '--env', 'MARIADB_ROOT_HOST=%', '--publish', '127.0.0.1::3306',
+        IMAGE, '--max-connections=100'
+    ])
+    expect(containerId).to.match(/^[a-f0-9]{12,64}$/)
+    const endpoint = docker(['port', containerId, '3306/tcp']).split(/\r?\n/)[0]
+    const port = Number(endpoint.slice(endpoint.lastIndexOf(':') + 1))
+    expect(port).to.be.within(1, 65535)
+    return { containerId, port }
+}
+
+async function waitForMariaDb(root) {
+    const deadline = Date.now() + 90000
+    while (Date.now() < deadline) {
+        try {
+            await rows(root, 'SELECT 1')
+            return true
+        } catch {
+            await new Promise(resolve => setTimeout(resolve, 500))
+        }
+    }
+    return false
+}
+
+async function seedCheckpointDatabases(root) {
+    await rows(root, `CREATE DATABASE \`${SOURCE}\``)
+    await rows(root, `CREATE DATABASE \`${RESTORED}\``)
+    const source = { ...root, database: SOURCE }
+    for (const table of TABLES) {
+        await rows(source, table.ddl)
+        await rows(source, table.insert)
+    }
+    return source
+}
+
+async function createCheckpointBackup(containerId, password) {
+    return writeCheckpointBackup([{ database: { ID: containerId }, hubDatabases: [SOURCE], mirrorTables: [] }],
+        { hub: TABLES.map(table => table.name), mirror: [] }, {
+            EXTERNAL_DB: false, mariadbPassword: password,
+            execFileAsync: promisify(childProcess.execFile), spawn: childProcess.spawn,
+            fs, path, backupDir: SCRATCH, now: () => new Date()
+        })
+}
+
+async function restoreAndVerify(root, source, backup) {
+    expect(fs.statSync(backup.path).mode & 0o777).to.equal(0o600)
+    const dump = fs.readFileSync(backup.path, 'utf8')
+    for (const table of TABLES) {
+        expect(dump.split(/\r?\n/).filter(line =>
+            line.startsWith(`INSERT INTO \`${table.name}\``))).to.have.length(1)
+    }
+    await rows(root, dump.replace(`USE \`${SOURCE}\`;`, `USE \`${RESTORED}\`;`), true)
+    for (const table of TABLES) {
+        const checksums = await rows(root,
+            `CHECKSUM TABLE \`${SOURCE}\`.\`${table.name}\`, \`${RESTORED}\`.\`${table.name}\``)
+        expect(String(checksums[0][1]), `${table.name} source checksum`).to.equal(String(checksums[1][1]))
+        const sourceRows = await rows(source, `SELECT * FROM \`${table.name}\` ORDER BY 1`)
+        const restoredRows = await rows({ ...root, database: RESTORED },
+            `SELECT * FROM \`${table.name}\` ORDER BY 1`)
+        expect(sourceRows.map(row => row.map(normalized)), `${table.name} rows`)
+            .to.deep.equal(restoredRows.map(row => row.map(normalized)))
+    }
+}
+
 describe('hub-checkpoint backup real MariaDB restore', function () {
     this.timeout(180000)
-
     it('restores every cleared hub table and matches source checksums', async function () {
-        try {
-            docker(['info'])
-        } catch {
-            this.skip()
-            return
-        }
-
-        fs.mkdirSync(SCRATCH, { recursive: true, mode: 0o700 })
-        fs.chmodSync(SCRATCH, 0o700)
-        const passwordPath = path.join(SCRATCH,
-            `mariadb-root-${process.pid}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}`)
-        const password = crypto.randomBytes(32).toString('hex')
-        fs.writeFileSync(passwordPath, password + '\n', { flag: 'wx', mode: 0o600 })
-        expect(fs.statSync(passwordPath).mode & 0o777).to.equal(0o600)
-
+        try { docker(['info']) } catch { this.skip(); return }
+        const { passwordPath, password } = createPasswordFile()
         let containerId = null
         try {
-            containerId = docker([
-                'run', '--rm', '-d',
-                '--mount', `type=bind,src=${passwordPath},dst=/run/secrets/root-password,readonly`,
-                '--env', 'MARIADB_ROOT_PASSWORD_FILE=/run/secrets/root-password',
-                '--env', 'MARIADB_ROOT_HOST=%',
-                '--publish', '127.0.0.1::3306',
-                IMAGE, '--max-connections=100'
-            ])
-            expect(containerId).to.match(/^[a-f0-9]{12,64}$/)
-            const endpoint = docker(['port', containerId, '3306/tcp']).split(/\r?\n/)[0]
-            const port = Number(endpoint.slice(endpoint.lastIndexOf(':') + 1))
-            expect(port).to.be.within(1, 65535)
-            const root = {
-                host: '127.0.0.1', port, root_user: 'root', root_password: password
-            }
-
-            let ready = false
-            const deadline = Date.now() + 90000
-            while (!ready && Date.now() < deadline) {
-                try {
-                    await rows(root, 'SELECT 1')
-                    ready = true
-                } catch {
-                    await new Promise(resolve => setTimeout(resolve, 500))
-                }
-            }
-            expect(ready).to.equal(true)
-
-            await rows(root, `CREATE DATABASE \`${SOURCE}\``)
-            await rows(root, `CREATE DATABASE \`${RESTORED}\``)
-            const source = { ...root, database: SOURCE }
-            for (const table of TABLES) {
-                await rows(source, table.ddl)
-                await rows(source, table.insert)
-            }
-
-            const backup = await writeCheckpointBackup([
-                {
-                    database: { ID: containerId },
-                    hubDatabases: [SOURCE],
-                    mirrorTables: []
-                }
-            ], {
-                hub: TABLES.map(table => table.name), mirror: []
-            }, {
-                EXTERNAL_DB: false,
-                mariadbPassword: password,
-                execFileAsync: promisify(childProcess.execFile),
-                spawn: childProcess.spawn,
-                fs,
-                path,
-                backupDir: SCRATCH,
-                now: () => new Date()
-            })
-            expect(fs.statSync(backup.path).mode & 0o777).to.equal(0o600)
-            const dump = fs.readFileSync(backup.path, 'utf8')
-            for (const table of TABLES) {
-                expect(dump.split(/\r?\n/).filter(line =>
-                    line.startsWith(`INSERT INTO \`${table.name}\``))).to.have.length(1)
-            }
-            const restoredDump = dump.replace(`USE \`${SOURCE}\`;`, `USE \`${RESTORED}\`;`)
-            await rows(root, restoredDump, true)
-
-            for (const table of TABLES) {
-                const checksums = await rows(root,
-                    `CHECKSUM TABLE \`${SOURCE}\`.\`${table.name}\`, \`${RESTORED}\`.\`${table.name}\``)
-                expect(String(checksums[0][1]), `${table.name} source checksum`)
-                    .to.equal(String(checksums[1][1]))
-                const sourceRows = await rows(source, `SELECT * FROM \`${table.name}\` ORDER BY 1`)
-                const restoredRows = await rows({ ...root, database: RESTORED },
-                    `SELECT * FROM \`${table.name}\` ORDER BY 1`)
-                expect(sourceRows.map(row => row.map(normalized)), `${table.name} rows`)
-                    .to.deep.equal(restoredRows.map(row => row.map(normalized)))
-            }
+            const started = startMariaDb(passwordPath)
+            containerId = started.containerId
+            const root = { host: '127.0.0.1', port: started.port, root_user: 'root', root_password: password }
+            expect(await waitForMariaDb(root)).to.equal(true)
+            const source = await seedCheckpointDatabases(root)
+            const backup = await createCheckpointBackup(containerId, password)
+            await restoreAndVerify(root, source, backup)
         } finally {
-            if (containerId && /^[a-f0-9]{12,64}$/.test(containerId)) {
-                docker(['stop', containerId])
-            }
+            if (containerId && /^[a-f0-9]{12,64}$/.test(containerId)) docker(['stop', containerId])
         }
     })
 })

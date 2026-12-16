@@ -15,9 +15,54 @@
  * The `reset` command: per-chain service resets and hub-checkpoints
  ********************************************************************/
 
+async function runReset(service, chain, network, options, deps, resetHubCheckpoints) {
+    if (options && options.check && !options.dbContainer) {
+        process.stderr.write('reset: --check needs --db-container\n')
+        return process.exit(1)
+    }
+    const hubOnlyFlags = [
+        ['withCapabilities', '--with-capabilities'],
+        ['withValidatorState', '--with-validator-state'],
+        ['dryRun', '--dry-run'],
+        ['mirrorChains', '--mirror-chains']
+    ]
+    for (const [key, flag] of hubOnlyFlags) {
+        if (options && options[key] && service !== 'hub-checkpoints') {
+            process.stderr.write(`reset: ${flag} applies to hub-checkpoints only\n`)
+            return process.exit(1)
+        }
+    }
+    if (service === 'hub-checkpoints') {
+        if (options && options.dbContainer) {
+            process.stderr.write('reset: --db-container does not apply to hub-checkpoints\n')
+            return process.exit(1)
+        }
+        if (chain || network) {
+            process.stderr.write('reset: hub-checkpoints does not take a chain or network\n')
+            return process.exit(1)
+        }
+        const resetOptions = { withCapabilities: !!(options && options.withCapabilities) }
+        if (options && options.withValidatorState) resetOptions.withValidatorState = true
+        if (options && options.mirrorChains) resetOptions.mirrorChains = options.mirrorChains
+        if (options && options.dryRun) resetOptions.dryRun = true
+        const completed = await resetHubCheckpoints(
+            !!(options && options.yes), deps.hubCheckpointDependencies, resetOptions
+        )
+        return process.exit(completed ? 0 : 1)
+    }
+    if (!chain || !network) {
+        process.stderr.write('reset: chain and network are required unless service is hub-checkpoints\n')
+        return process.exit(1)
+    }
+    const overrideArgs = options && options.dbContainer
+        ? [{ dbContainer: options.dbContainer, check: !!options.check }] : []
+    const confirmed = await deps.resetModules(service, chain, network,
+        !!(options && options.yes), !!(options && options.withIndexer), ...overrideArgs)
+    return process.exit(confirmed ? 0 : 1)
+}
+
 // resetHubCheckpoints is handed in by cli/errors.js, which defines it and registers this command.
 function registerReset(program, deps, resetHubCheckpoints) {
-    const { resetModules } = deps
     program
         .command('reset')
         .description('Reset data for a specific service or all services of a coin/network')
@@ -32,55 +77,8 @@ function registerReset(program, deps, resetHubCheckpoints) {
         .option('--with-validator-state', 'With hub-checkpoints: back up and rebuild validator, reward, archive and price-ingest state')
         .option('--mirror-chains <pairs>', 'With hub-checkpoints: limit mirrors to comma-separated chain:network pairs')
         .option('--dry-run', 'With hub-checkpoints: show target tables and row counts without stopping services or changing data')
-        .action(async (service, chain, network, options) => {
-            if (options && options.check && !options.dbContainer) {
-                process.stderr.write('reset: --check needs --db-container\n')
-                return process.exit(1)
-            }
-            if (options && options.withCapabilities && service !== 'hub-checkpoints') {
-                process.stderr.write('reset: --with-capabilities applies to hub-checkpoints only\n')
-                return process.exit(1)
-            }
-            if (options && options.withValidatorState && service !== 'hub-checkpoints') {
-                process.stderr.write('reset: --with-validator-state applies to hub-checkpoints only\n')
-                return process.exit(1)
-            }
-            if (options && options.dryRun && service !== 'hub-checkpoints') {
-                process.stderr.write('reset: --dry-run applies to hub-checkpoints only\n')
-                return process.exit(1)
-            }
-            if (options && options.mirrorChains && service !== 'hub-checkpoints') {
-                process.stderr.write('reset: --mirror-chains applies to hub-checkpoints only\n')
-                return process.exit(1)
-            }
-            if (service === 'hub-checkpoints') {
-                if (options && options.dbContainer) {
-                    process.stderr.write('reset: --db-container does not apply to hub-checkpoints\n')
-                    return process.exit(1)
-                }
-                if (chain || network) {
-                    process.stderr.write('reset: hub-checkpoints does not take a chain or network\n')
-                    return process.exit(1)
-                }
-                const resetOptions = { withCapabilities: !!(options && options.withCapabilities) }
-                if (options && options.withValidatorState) resetOptions.withValidatorState = true
-                if (options && options.mirrorChains) resetOptions.mirrorChains = options.mirrorChains
-                if (options && options.dryRun) resetOptions.dryRun = true
-                const completed = await resetHubCheckpoints(
-                    !!(options && options.yes), deps.hubCheckpointDependencies, resetOptions
-                )
-                return process.exit(completed ? 0 : 1)
-            }
-            if (service !== 'hub-checkpoints' && (!chain || !network)) {
-                process.stderr.write('reset: chain and network are required unless service is hub-checkpoints\n')
-                return process.exit(1)
-            }
-            // Passed only when given, so a reset without the flag calls resetModules exactly as before.
-            const overrideArgs = options && options.dbContainer ? [{ dbContainer: options.dbContainer, check: !!options.check }] : []
-            const confirmed = await resetModules(service, chain, network,
-                !!(options && options.yes), !!(options && options.withIndexer), ...overrideArgs)
-            return process.exit(confirmed ? 0 : 1)
-        })
+        .action((service, chain, network, options) =>
+            runReset(service, chain, network, options, deps, resetHubCheckpoints))
 
 }
 
