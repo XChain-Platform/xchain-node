@@ -9,6 +9,7 @@ const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
 const { tableExistsForNamesSql } = require('../db/information_schema')
 const { checkpointRowCountSql, showCreateTableSql } = require('../db/checkpoint_reset')
 const { rebuildCheckpointTableSql } = require('../sql/checkpoint_reset')
+const { assertSafeDbIdentifier } = require('../utils/sql_safety')
 
 const PROBE_TABLE = 'exec mariadb -u root -N -B -e "$3"'
 const COUNT_TABLE = 'exec mariadb -u root -N -B -r "$1" -e "$3"'
@@ -25,7 +26,7 @@ function dockerName(container) {
 
 function safeDatabaseName(value, label) {
     const name = String(value || '')
-    if (!/^[A-Za-z0-9_$]+$/.test(name)) throw new Error(`${label} is not a safe database identifier`)
+    assertSafeDbIdentifier(name, label + ' database identifier')
     return name
 }
 

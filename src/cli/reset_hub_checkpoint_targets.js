@@ -75,11 +75,6 @@ async function prepareHubDatabases(stack, tables, deps) {
     for (const hub of [stack.hub].concat(stack.peers)) {
         const env = await containerEnvironment(hub, deps)
         const database = safeDatabaseName(env.HUB_DB_NAME, `${dockerName(hub)} HUB_DB_NAME`)
-        for (const table of tables.hub) {
-            if (!(await tablePresent(stack, database, table, deps))) {
-                throw new Error(`reset hub-checkpoints: ${database}.${table} does not exist`)
-            }
-        }
         stack.hubDatabases.push(database)
         if (tables.withValidatorState) {
             stack.hubStateStorage.push(await prepareHubStateStorage(hub, env, deps))
@@ -87,16 +82,30 @@ async function prepareHubDatabases(stack, tables, deps) {
     }
 }
 
-async function prepareMirrorTables(stack, tables, deps) {
+async function prepareMirrorDatabases(stack, deps) {
     const candidates = new Set()
     for (const mirror of stack.mirrors.filter(item => dockerName(item).endsWith('-xchain-indexer'))) {
         const env = await containerEnvironment(mirror, deps)
         const database = safeDatabaseName(env.INDEXER_DB_NAME, `${dockerName(mirror)} INDEXER_DB_NAME`)
         candidates.add(database)
-        candidates.add(database + '_HubMirror')
+        candidates.add(safeDatabaseName(database + '_HubMirror', `${dockerName(mirror)} HubMirror`))
     }
+    stack.mirrorDatabases = candidates
+}
+
+async function prepareHubTables(stack, tables, deps) {
+    for (const database of stack.hubDatabases) {
+        for (const table of tables.hub) {
+            if (!(await tablePresent(stack, database, table, deps))) {
+                throw new Error(`reset hub-checkpoints: ${database}.${table} does not exist`)
+            }
+        }
+    }
+}
+
+async function prepareMirrorTables(stack, tables, deps) {
     stack.mirrorTables = []
-    for (const database of candidates) {
+    for (const database of stack.mirrorDatabases) {
         for (const table of tables.mirror) {
             if (await tablePresent(stack, database, table, deps)) stack.mirrorTables.push({ database, table })
         }
@@ -106,6 +115,10 @@ async function prepareMirrorTables(stack, tables, deps) {
 async function prepareCheckpointTargets(stacks, tables, deps) {
     for (const stack of stacks) {
         await prepareHubDatabases(stack, tables, deps)
+        await prepareMirrorDatabases(stack, deps)
+    }
+    for (const stack of stacks) {
+        await prepareHubTables(stack, tables, deps)
         await prepareMirrorTables(stack, tables, deps)
     }
 }

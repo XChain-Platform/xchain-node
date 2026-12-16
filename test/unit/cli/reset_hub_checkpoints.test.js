@@ -213,7 +213,7 @@ function makeForeignHarness({ containers, refuse = null, refusal = 'reject', pro
         rootPassword: async () => 'root-pw',
         writeCheckpointBackup: async () => ({ path: '/backups/test.sql' })
     }
-    return { calls, stops, starts, rebuilds, dependencies }
+    return { calls, stops, starts, rebuilds, dependencies, environments }
 }
 
 function expectOwnStackReset(harness) {
@@ -287,6 +287,26 @@ describe('CLI reset hub-checkpoints: foreign stacks on the same host', function 
         expect(harness.stops).to.deep.equal([])
         expect(harness.rebuilds).to.deep.equal([])
     })
+})
+
+describe('CLI reset hub-checkpoints: database identifier validation', function () {
+    for (const [container, variable] of [
+        [OWN + '-xchain-hub-id', 'HUB_DB_NAME'],
+        [OWN + '-bitcoin-regtest-xchain-indexer-id', 'INDEXER_DB_NAME']
+    ]) {
+        for (const invalid of ['Bad`Name', 'Bad;Name', 'Bad Name']) {
+            it(`refuses ${variable} containing ${JSON.stringify(invalid)} before SQL runs`, async function () {
+                const harness = makeForeignHarness({ containers: ownStack() })
+                harness.environments[container] = [`${variable}=${invalid}`]
+
+                let failure = null
+                try { await resetHubCheckpoints(true, harness.dependencies) } catch (err) { failure = err }
+                expect(failure && failure.message).to.include(`Unsafe MariaDB ${container.replace(/-id$/, '')} ${variable}`)
+                expect(harness.calls.filter(call => call.startsWith('exec '))).to.deep.equal([])
+                expect(harness.stops).to.deep.equal([])
+            })
+        }
+    }
 })
 
 describe('CLI reset hub-checkpoints: exact table probe @regression', function () {
