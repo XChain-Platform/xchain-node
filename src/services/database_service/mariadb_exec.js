@@ -64,9 +64,10 @@ function parseMariaDbClientOptions(commandOptions) {
     return { batchMode, noHeaders }
 }
 
-// Execute a single SQL statement against the external (host-native) MariaDB
-// as the root user. Mirrors the interface of executeDockerMariaDbCommand
-// so callers can switch on EXTERNAL_DB without changing their structure.
+// Execute SQL against the external (host-native) MariaDB as the root user.
+// Mirrors the interface of executeDockerMariaDbCommand so callers can switch
+// on EXTERNAL_DB without changing their structure. An array runs on one
+// connection, for session-scoped guards around a destructive statement.
 // commandOptions is honored for batch/no-headers ("-B -N", the clustered
 // "-BN", and the long forms) which existing callers use to parse single-value
 // queries.
@@ -78,31 +79,39 @@ async function executeNativeMariaDbCommand(externalCfg, command, commandOptions 
         port:          Number(externalCfg.port),
         user:          externalCfg.root_user,
         password:      externalCfg.root_password,
+        ...(externalCfg.database ? { database: externalCfg.database } : {}),
         connectTimeout: 10_000,
         // Match the docker-exec contract: return rows as arrays of strings
         // when batch-mode parsing is needed, otherwise plain objects.
         rowsAsArray:   batchMode
     })
     try {
-        const result = await conn.query(command)
-        // For DDL/DML, result has no .length property typically; return ''.
-        // For SELECTs, format to match docker-exec stdout shape.
-        if (!Array.isArray(result)) return ''
-        if (batchMode) {
+        const commands = Array.isArray(command) ? command : [command]
+        const outputs = []
+        for (const statement of commands) {
+            const result = await conn.query(statement)
+            // For DDL/DML, result has no .length property typically; return ''.
+            // For SELECTs, format to match docker-exec stdout shape.
+            if (!Array.isArray(result) || !batchMode) {
+                outputs.push('')
+                continue
+            }
             // Each row is an array; join columns by tab, rows by newline.
             // When -N also set, no header row is emitted (rowsAsArray already
             // omits a header from result).
-            const lines = result.map(row => row.join('\t'))
-            return lines.join('\n')
+            outputs.push(result.map(row => row.join('\t')).join('\n'))
         }
-        return ''
+        return Array.isArray(command) ? outputs : outputs[0]
     } catch (err) {
         // The mariadb driver embeds the failing SQL in its error
         // (`.message` / `.sql` / `.text`). A user-creation statement carries
         // PASSWORD('<userPassword>'), so scrub the SQL out before the error
         // propagates to callers that console.log it. (The docker path keeps
         // the SQL out of argv entirely; this is the external-DB equivalent.)
-        throw scrubSqlFromError(err, command)
+        const sql = Array.isArray(command) ? command.find(statement =>
+            ['message', 'cmd', 'sql', 'sqlMessage', 'text'].some(field =>
+                typeof err[field] === 'string' && err[field].includes(statement))) : command
+        throw scrubSqlFromError(err, sql || '')
     } finally {
         try { await conn.end() } catch {}
     }

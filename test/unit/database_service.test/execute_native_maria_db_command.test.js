@@ -65,6 +65,21 @@ describe('DatabaseService', function () {
             const result = await ds.executeNativeMariaDbCommand(extCfg, 'SELECT 1', '--batch --skip-column-names')
             expect(result).to.equal('1')
         })
+
+        it('runs a guarded statement sequence on one database connection', async function () {
+            const stubs = makeStubs()
+            stubs.mariadb._fakeConn.query.resolves({ affectedRows: 0 })
+            const ds = loadDatabaseService(stubs)
+            const cfg = { ...extCfg, database: 'Rail_Hub' }
+            const statements = ['SET FOREIGN_KEY_CHECKS = 0', 'DROP TABLE `Rail_Hub`.`state_checkpoints`',
+                'CREATE TABLE `state_checkpoints` (`id` BIGINT)',
+                'SET FOREIGN_KEY_CHECKS = 1']
+
+            expect(await ds.executeNativeMariaDbCommand(cfg, statements)).to.deep.equal(['', '', '', ''])
+            expect(stubs.mariadb._fakeConn.query.args.map(args => args[0])).to.deep.equal(statements)
+            expect(stubs.mariadb.createConnection.lastCall.args[0].database).to.equal('Rail_Hub')
+            expect(stubs.mariadb.createConnection.calledOnce).to.equal(true)
+        })
         })
 })
 

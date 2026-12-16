@@ -73,7 +73,8 @@ function harness(probe = null, options = {}) {
         stopModuleContainer: (...args) => args[0](args[4]),
         getContainerStopSettings: sinon.stub().resolves(null),
         statusChanged,
-        rootPassword: async () => 'root-pw'
+        rootPassword: async () => 'root-pw',
+        writeCheckpointBackup: async () => ({ path: '/backups/test.sql' })
     }
     return { rebuilt, events, logins, dependencies, statusChanged }
 }

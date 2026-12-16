@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Hub checkpoint resets support host-native MariaDB deployments, create a verified backup of every cleared table, and can scope indexer mirrors by chain and network.
+
 ## [1.0.4] - 2026-12-15
 
 ### Added
