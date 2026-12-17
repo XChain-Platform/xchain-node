@@ -1,15 +1,12 @@
 /* Copyright © 2025-2026 Dankest, LLC; SPDX-License-Identifier: AGPL-3.0-or-later */
 'use strict'
 
-const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
 const {
     VALIDATOR_STATE_TABLES,
     validatorTableCountSql,
-    unarchivedRewardCountSql,
-    validatorStateBackupText
+    unarchivedRewardCountSql
 } = require('../db/validator_state')
 
-const DUMP_VALIDATOR_STATE = 'exec mariadb-dump -u root --single-transaction --routines --triggers --hex-blob "$@"'
 const MOVE_STATE_FILES = [
     'set -eu',
     'for source do',
@@ -69,75 +66,6 @@ async function prepareHubStateStorage(hub, env, deps) {
     return { hub, image, paths }
 }
 
-function verifyBackupText(text, databases) {
-    if (!String(text).trim()) throw new Error('validator-state backup is empty')
-    if (!String(text).startsWith('-- xchain-node validator-state backup v1\n')) {
-        throw new Error('validator-state backup header is not parseable')
-    }
-    for (const database of databases) {
-        if (!text.includes(`-- xchain-node database: ${database}\n`) ||
-            !text.includes(`\n-- xchain-node end database: ${database}`)) {
-            throw new Error(`validator-state backup is missing a complete ${database} section`)
-        }
-    }
-    for (const table of VALIDATOR_STATE_TABLES) {
-        if (!text.includes('`' + table + '`')) {
-            throw new Error(`validator-state backup is missing table ${table}`)
-        }
-    }
-}
-
-async function dumpValidatorState(stack, database, deps) {
-    const id = stack.database.ID || dockerName(stack.database)
-    const command = ['sh', '-c', DUMP_VALIDATOR_STATE, 'sh', database, ...VALIDATOR_STATE_TABLES]
-    const result = await deps.execFileAsync('docker', dockerMariadbArgs(id, command), {
-        env: mariadbEnv(deps.mariadbPassword), maxBuffer: 1024 * 1024 * 1024
-    })
-    const dump = commandOutput(result)
-    if (!dump.trim()) throw new Error(`validator-state backup for ${database} is empty`)
-    for (const table of VALIDATOR_STATE_TABLES) {
-        if (!dump.includes('`' + table + '`')) {
-            throw new Error(`validator-state backup for ${database} is missing table ${table}`)
-        }
-    }
-    return dump
-}
-
-async function writeValidatorStateBackup(stacks, deps) {
-    const chunks = []
-    for (const stack of stacks) {
-        for (const database of stack.hubDatabases) {
-            chunks.push({ database, dump: await dumpValidatorState(stack, database, deps) })
-        }
-    }
-    const text = validatorStateBackupText(chunks)
-    const databases = chunks.map(chunk => chunk.database)
-    verifyBackupText(text, databases)
-    await deps.fs.promises.mkdir(deps.backupDir, { recursive: true, mode: 0o700 })
-    const base = `hub-validator-state-${datedStamp(deps.now())}`
-    let backupPath = null
-    for (let suffix = 0; suffix < 1000; suffix++) {
-        const candidate = deps.path.join(deps.backupDir, base + (suffix ? `-${suffix}` : '') + '.sql')
-        try {
-            await deps.fs.promises.writeFile(candidate, text, { flag: 'wx', mode: 0o600 })
-            backupPath = candidate
-            break
-        } catch (err) {
-            if (!err || err.code !== 'EEXIST') throw err
-        }
-    }
-    if (!backupPath) throw new Error('reset hub-checkpoints: could not allocate a fresh validator-state backup path')
-    await deps.fs.promises.chmod(backupPath, 0o600)
-    const [saved, stat] = await Promise.all([
-        deps.fs.promises.readFile(backupPath, 'utf8'), deps.fs.promises.stat(backupPath)
-    ])
-    if (!stat.isFile() || stat.size < 1 || (stat.mode & 0o777) !== 0o600) {
-        throw new Error(`reset hub-checkpoints: validator-state backup failed verification at ${backupPath}`)
-    }
-    verifyBackupText(saved, databases)
-    return backupPath
-}
-
 async function validatorStateCounts(stacks, deps, queryCount) {
     const counts = []
     for (const stack of stacks) {
@@ -164,24 +92,26 @@ async function unarchivedRewardCount(stacks, deps, queryCount) {
     return count
 }
 
-async function moveValidatorStateFiles(stacks, deps) {
+async function moveValidatorStateFiles(stacks, deps, moved = []) {
     const stamp = datedStamp(deps.now())
-    const moved = []
     for (const stack of stacks) {
         for (const storage of stack.hubStateStorage) {
             const id = storage.hub.ID || dockerName(storage.hub)
             const args = ['run', '--rm', '--volumes-from', id, '--entrypoint', 'sh',
                 '--env', `RESET_STAMP=${stamp}`, storage.image, '-c', MOVE_STATE_FILES, 'sh', ...storage.paths]
-            const result = await deps.execFileAsync('docker', args)
-            moved.push(...commandOutput(result).split(/\r?\n/).filter(Boolean))
+            try {
+                const result = await deps.execFileAsync('docker', args)
+                moved.push(...commandOutput(result).split(/\r?\n/).filter(Boolean))
+            } catch (err) {
+                moved.push(...commandOutput(err).split(/\r?\n/).filter(Boolean))
+                throw err
+            }
         }
     }
     return moved
 }
 
-async function prepareValidatorStateReset(stacks, deps, queryCount) {
-    const backup = deps.writeValidatorStateBackup || writeValidatorStateBackup
-    const backupPath = await backup(stacks, deps)
+async function prepareValidatorStateReset(stacks, deps, queryCount, backupPath) {
     const before = await validatorStateCounts(stacks, deps, queryCount)
     const unarchived = await unarchivedRewardCount(stacks, deps, queryCount)
     if (unarchived > 0) {
@@ -201,7 +131,8 @@ async function finishValidatorStateReset(stacks, report, deps, queryCount) {
             nonempty.map(item => `${item.database}.${item.table}=${item.count}`).join(', '))
     }
     const moveFiles = deps.moveValidatorStateFiles || moveValidatorStateFiles
-    report.moved = await moveFiles(stacks, deps)
+    const moved = await moveFiles(stacks, deps, report.moved)
+    if (moved !== report.moved) report.moved.push(...moved)
 }
 
 function printValidatorStateSummary(report) {
@@ -218,6 +149,7 @@ function printValidatorStateSummary(report) {
 
 module.exports = {
     VALIDATOR_STATE_TABLES,
+    datedStamp,
     prepareHubStateStorage,
     prepareValidatorStateReset,
     finishValidatorStateReset,

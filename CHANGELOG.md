@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-17
+
+### Fixed
+
+- A hub validator-state reset names its verified backup before any destructive work and reports the files it moved when a later step fails.
+- Hub checkpoint resets support host-native MariaDB, create a verified backup of every cleared table, and can scope indexer mirrors by chain and network.
+
 ## [1.0.4] - 2026-12-15
 
 ### Added

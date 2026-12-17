@@ -1,21 +1,13 @@
 /*********************************************************************
- *
  * Copyright © 2025–2026 Dankest, LLC
  * Based on XChain Platform by Dankest, LLC – https://dankest.llc
- *
  * SPDX-License-Identifier: AGPL-3.0-or-later
- *
- * This file is part of XChain Platform. Licensed under the GNU Affero
- * General Public License v3.0 or later; see LICENSE.md. A commercial
- * license (without AGPL source-disclosure terms) is available -
- * contact legal@dankest.llc.
- *
- **********************************************************************
- * XChain Node - CLI
- * `reset hub-checkpoints`: rebuild checkpoint (and, on request, capability)
- * lineage on every rail hub, its federation peers and their indexer mirrors
+ * `reset hub-checkpoints`: coordinate backup, rebuild and service lifecycle
  ********************************************************************/
-const { execFile } = require('child_process')
+
+'use strict'
+
+const { execFile, spawn } = require('child_process')
 const { promisify } = require('util')
 const readline = require('readline')
 const fs = require('fs')
@@ -24,27 +16,33 @@ const config = require('../config')
 const dockerService = require('../services/docker_service')
 const { stopModuleContainer } = require('../services/stop_budget_service')
 const { statusChanged } = require('../services/status_service')
-const { askMariadbRootPassword } = require('../services/database_service')
-const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
-const { tableExistsForNamesSql } = require('../db/information_schema')
+const {
+    askMariadbRootPassword, getExternalDbConfig, executeNativeMariaDbCommand
+} = require('../services/database_service')
 const {
     VALIDATOR_STATE_TABLES,
-    prepareHubStateStorage,
     prepareValidatorStateReset,
     finishValidatorStateReset,
     printValidatorStateSummary
 } = require('./reset_hub_validator_state')
+const {
+    REBUILD_TABLE, databaseTool, dockerName, queryCount
+} = require('./reset_hub_checkpoint_database')
+const {
+    checkpointPlan, parseContainerList, parseMirrorChains, prepareCheckpointTargets, railStacks
+} = require('./reset_hub_checkpoint_targets')
+const { writeCheckpointBackup } = require('./reset_hub_checkpoint_backup')
 
 const HUB_CHECKPOINT_TABLES = Object.freeze([
     'state_checkpoints', 'snapshot_checkpoints', 'anchor_published_checkpoints'
 ])
 const MIRROR_CHECKPOINT_TABLE = 'state_checkpoints'
-// --with-capabilities: an indexer holds each mirrored capability row until a hub
-// checkpoint proves it, so rows no checkpoint can prove wedge it for good.
 const CAPABILITY_TABLE = 'capability_snapshots'
-const execFileAsync = promisify(execFile)
+const DOWN_STATES = new Set(['created', 'dead', 'exited'])
+
 const hubCheckpointDefaults = {
-    execFileAsync,
+    execFileAsync: promisify(execFile),
+    spawn,
     fs,
     path,
     now: () => new Date(),
@@ -55,106 +53,18 @@ const hubCheckpointDefaults = {
     getContainerStopSettings: dockerService.getContainerStopSettings,
     stopModuleContainer,
     statusChanged,
-    // The same resolver every other CLI database step uses (config, container, stored
-    // credentials); a rail database container need not carry MYSQL_ROOT_PASSWORD.
     rootPassword: () => askMariadbRootPassword(),
+    getExternalDbConfig,
+    executeNativeMariaDbCommand,
+    mariadbDumpPath: '/usr/bin/mariadb-dump',
     EXTERNAL_DB: config.EXTERNAL_DB,
     NODE_PREFIX: config.NODE_PREFIX,
     HUB_MODULE_NAME: config.HUB_MODULE_NAME,
     INDEXER_MODULE_NAME: config.XChainService.XCHAIN_INDEXER
 }
 
-function commandOutput(result) {
-    return String(result && typeof result === 'object' && 'stdout' in result ? result.stdout || '' : result || '')
-}
-function dockerName(container) {
-    return String(container.Names || container.Name || '').replace(/^\//, '')
-}
-const DOWN_STATES = new Set(['created', 'dead', 'exited'])
 function live(container) {
     return !DOWN_STATES.has(String(container.State || '').toLowerCase())
-}
-function safeDatabaseName(value, label) {
-    const name = String(value || '')
-    if (!/^[A-Za-z0-9_$]+$/.test(name)) throw new Error(`${label} is not a safe database identifier`)
-    return name
-}
-function escapeRegExp(text) {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-function parseContainerList(result) {
-    return commandOutput(result).split(/\r?\n/).filter(line => line.trim()).map(line => JSON.parse(line))
-}
-function railStacks(containers, deps) {
-    const suffix = '-' + deps.HUB_MODULE_NAME
-    // Default-deny: only the caller's own <NODE_PREFIX>-xchain-hub is a target. Other stacks on a
-    // shared host (other prefixes) keep their hubs, indexers, explorers and tables untouched.
-    const ownHub = deps.NODE_PREFIX + suffix
-    const stacks = containers.filter(container => dockerName(container) === ownHub).map((hub) => {
-        const prefix = deps.NODE_PREFIX
-        const database = containers.find(container => dockerName(container) === prefix + '-database')
-        if (!database) throw new Error(`reset hub-checkpoints: no database container found for ${dockerName(hub)}`)
-        const escaped = escapeRegExp(prefix)
-        const indexer = new RegExp('^' + escaped
-            + '-(?:bitcoin|litecoin|dogecoin)-(?:mainnet|testnet|regtest)-xchain-indexer$')
-        const mirrors = containers.filter(container => indexer.test(dockerName(container))
-            || dockerName(container) === prefix + '-xchain-explorer')
-        // Federation peers (<prefix>-xchain-hub-b, -c) move with the hub: one reset hub of a
-        // quorum is a new fault. The one-letter suffix skips dated drill snapshots.
-        const peer = new RegExp('^' + escaped + escapeRegExp(suffix) + '-[a-z]$')
-        const peers = containers.filter(container => peer.test(dockerName(container)))
-        return { hub, peers, database, mirrors }
-    })
-    if (!stacks.length) throw new Error(`reset hub-checkpoints: no rail hub container named ${ownHub} was found`)
-    return stacks
-}
-async function containerEnvironment(container, deps) {
-    const id = container.ID || dockerName(container)
-    const result = await deps.execFileAsync('docker', [
-        'inspect', '--type', 'container', '--format', '{{json .Config.Env}}', id
-    ])
-    const entries = JSON.parse(commandOutput(result).trim())
-    if (!Array.isArray(entries)) throw new Error(`container ${id} returned no environment array`)
-    return Object.fromEntries(entries.map((entry) => {
-        const separator = String(entry).indexOf('=')
-        return separator < 1 ? null : [String(entry).slice(0, separator), String(entry).slice(separator + 1)]
-    }).filter(Boolean))
-}
-// The password rides MYSQL_PWD through docker exec -e, never argv (utils/docker_mariadb.js).
-async function databaseTool(stack, script, database, table, deps, query, extraArgs = [], execOptions = {}) {
-    const id = stack.database.ID || dockerName(stack.database)
-    const command = ['sh', '-c', script, 'sh', database, table]
-    if (query !== undefined) command.push(query)
-    command.push(...extraArgs)
-    return deps.execFileAsync('docker', dockerMariadbArgs(id, command),
-        { ...execOptions, env: mariadbEnv(deps.mariadbPassword) })
-}
-const PROBE_TABLE = 'exec mariadb -u root -N -B -e "$3"'
-// Pass the database as the client default because the count SQL names only a table.
-const COUNT_TABLE = 'exec mariadb -u root -N -B "$1" -e "$3"'
-const REBUILD_TABLE = 'f=$(mktemp) || exit 1; trap \'rm -f "$f"\' EXIT; '
-    + 'mariadb-dump -u root --no-data "$1" "$2" >"$f" && mariadb -u root "$1" <"$f"'
-
-async function tablePresent(stack, database, table, deps) {
-    const checkedDatabase = safeDatabaseName(database, 'checkpoint database')
-    const checkedTable = safeDatabaseName(table, 'checkpoint table')
-    const target = `${checkedDatabase}.${checkedTable}`
-    const query = tableExistsForNamesSql(checkedDatabase, checkedTable)
-    let result
-    try {
-        result = await databaseTool(stack, PROBE_TABLE, checkedDatabase, checkedTable, deps, query)
-    } catch (err) {
-        const detail = String((err && (err.stderr || err.message)) || err).trim()
-        if (/Access denied/i.test(detail)) throw new Error('reset hub-checkpoints: the database refused the root login')
-        throw new Error(`reset hub-checkpoints: could not check ${target} (${detail || 'database command failed'}); nothing was stopped`)
-    }
-    const stderr = String((result && result.stderr) || '').trim()
-    if (/Access denied/i.test(stderr)) throw new Error('reset hub-checkpoints: the database refused the root login')
-    const answer = commandOutput(result).trim()
-    if (answer === '1') return true
-    if (answer === '0') return false
-    const detail = stderr || `stdout ${JSON.stringify(answer)}`
-    throw new Error(`reset hub-checkpoints: unexpected answer checking ${target} (${detail}); nothing was stopped`)
 }
 
 function resetTables(withCapabilities, withValidatorState = false) {
@@ -164,53 +74,6 @@ function resetTables(withCapabilities, withValidatorState = false) {
         hub: HUB_CHECKPOINT_TABLES.concat(extra, validatorState),
         mirror: [MIRROR_CHECKPOINT_TABLE].concat(extra),
         withValidatorState
-    }
-}
-
-async function queryCount(stack, database, table, query, deps) {
-    const result = await databaseTool(stack, COUNT_TABLE, database, table, deps, query)
-    const answer = commandOutput(result).trim()
-    if (!/^\d+$/.test(answer)) {
-        throw new Error(`reset hub-checkpoints: invalid row count for ${database}.${table}: ${JSON.stringify(answer)}`)
-    }
-    return Number(answer)
-}
-
-// Every hub table must exist before anything stops, on the CLI's hub and each peer alike.
-async function prepareHubDatabases(stack, tables, deps) {
-    stack.hubDatabases = []
-    stack.hubStateStorage = []
-    for (const hub of [stack.hub].concat(stack.peers)) {
-        const env = await containerEnvironment(hub, deps)
-        const database = safeDatabaseName(env.HUB_DB_NAME, `${dockerName(hub)} HUB_DB_NAME`)
-        for (const table of tables.hub) {
-            if (!(await tablePresent(stack, database, table, deps))) {
-                throw new Error(`reset hub-checkpoints: ${database}.${table} does not exist`)
-            }
-        }
-        stack.hubDatabases.push(database)
-        if (tables.withValidatorState) {
-            stack.hubStateStorage.push(await prepareHubStateStorage(hub, env, deps))
-        }
-    }
-}
-
-async function prepareCheckpointTargets(stacks, tables, deps) {
-    for (const stack of stacks) {
-        await prepareHubDatabases(stack, tables, deps)
-        const candidates = new Set()
-        for (const mirror of stack.mirrors.filter(item => dockerName(item).endsWith('-xchain-indexer'))) {
-            const env = await containerEnvironment(mirror, deps)
-            const database = safeDatabaseName(env.INDEXER_DB_NAME, `${dockerName(mirror)} INDEXER_DB_NAME`)
-            candidates.add(database)
-            candidates.add(database + '_HubMirror')
-        }
-        stack.mirrorTables = []
-        for (const database of candidates) {
-            for (const table of tables.mirror) {
-                if (await tablePresent(stack, database, table, deps)) stack.mirrorTables.push({ database, table })
-            }
-        }
     }
 }
 
@@ -258,7 +121,15 @@ function containerNames(containers) {
     return containers.map(dockerName)
 }
 
-async function leaveTargetsDown(err, stopped, targets, deps) {
+function validatorRecoveryLines(report) {
+    if (!report) return []
+    return [
+        `  Validator-state backup: ${report.backupPath}`,
+        `  Moved validator-state files: ${report.moved.length ? report.moved.join('; ') : '(none)'}`
+    ]
+}
+
+async function leaveTargetsDown(err, stopped, targets, deps, validatorReport) {
     const stoppedServices = containerNames(stopped)
     const manualStart = containerNames(targets)
     const stoppedNames = new Set(stoppedServices)
@@ -268,6 +139,7 @@ async function leaveTargetsDown(err, stopped, targets, deps) {
         `Reset hub-checkpoints rebuild failed: ${detail}`,
         `  Services stopped by this run: ${stoppedServices.join(', ') || '(none)'}`,
         `  Target services already down: ${alreadyDown.join(', ') || '(none)'}`,
+        ...validatorRecoveryLines(validatorReport),
         'Start these by hand only after rerunning reset hub-checkpoints to completion'
     ].join('\n')
     const failure = err instanceof Error ? err : new Error(detail)
@@ -295,9 +167,7 @@ async function restoreAfterPreWipeFailure(err, stopped, deps) {
     const failures = []
     await startContainers(stopped, failures, deps)
     if (stopped.length > 0) await refreshStatus(deps)
-    if (failures.length > 0) {
-        err.message += `. STILL DOWN, start by hand: ${failures.join(', ')}`
-    }
+    if (failures.length > 0) err.message += `. STILL DOWN, start by hand: ${failures.join(', ')}`
     throw err
 }
 
@@ -318,18 +188,7 @@ async function confirmHubCheckpointReset(stacks, tables, deps) {
 }
 
 async function rebuildCheckpointTables(stacks, tables, deps) {
-    const plan = []
-    for (const stack of stacks) {
-        for (const database of stack.hubDatabases) {
-            for (const table of tables.hub) plan.push({ stack, database, table })
-        }
-    }
-    for (const stack of stacks) {
-        for (const { database, table } of stack.mirrorTables) {
-            plan.push({ stack, database, table })
-        }
-    }
-
+    const plan = checkpointPlan(stacks, tables)
     const rebuilt = []
     for (let index = 0; index < plan.length; index++) {
         const target = plan[index]
@@ -341,60 +200,111 @@ async function rebuildCheckpointTables(stacks, tables, deps) {
             const detail = String((err && (err.stderr || err.message)) || err).trim()
             const notRebuilt = plan.slice(index + 1).map(item => `${item.database}.${item.table}`)
             throw new Error(
-                `reset hub-checkpoints: rebuilding ${label} failed (${detail || 'database command failed'}); ` +
-                `its state is unknown. Already rebuilt: ${rebuilt.join(', ') || 'none'}. ` +
-                `Not rebuilt: ${notRebuilt.join(', ') || 'none'}`,
+                `reset hub-checkpoints: rebuilding ${label} failed (${detail || 'database command failed'}); `
+                + `its state is unknown. Already rebuilt: ${rebuilt.join(', ') || 'none'}. `
+                + `Not rebuilt: ${notRebuilt.join(', ') || 'none'}`,
                 { cause: err }
             )
         }
     }
 }
 
-async function resetHubCheckpoints(force, overrides = {}, options = {}) {
-    const deps = { ...hubCheckpointDefaults, ...overrides }
-    if (deps.EXTERNAL_DB) throw new Error('reset hub-checkpoints requires Docker-managed rail databases')
-    const tables = resetTables(!!options.withCapabilities, !!options.withValidatorState)
-    deps.mariadbPassword = await deps.rootPassword()
-    const listed = await deps.execFileAsync('docker', ['ps', '-a', '--no-trunc', '--format', '{{json .}}'])
-    const stacks = railStacks(parseContainerList(listed), deps)
-    await prepareCheckpointTargets(stacks, tables, deps)
-    if (!force && !(await confirmHubCheckpointReset(stacks, tables, deps))) return false
-    const hubs = [], mirrors = [], restartFailures = []
+async function printDryRun(stacks, tables, deps) {
+    console.log('Hub checkpoint reset dry run:')
+    console.log(`  Services: ${stackHubs(stacks).concat(stacks.flatMap(stack => stack.mirrors)).map(dockerName).join(', ')}`)
+    for (const target of checkpointPlan(stacks, tables)) {
+        const count = await queryCount(target.stack, target.database, target.table, deps)
+        console.log(`  ${target.database}.${target.table}: ${count} row(s)`)
+    }
+    console.log('No services were stopped and no data was changed.')
+}
+
+async function stopResetTargets(stacks, deps) {
+    const hubs = []
+    const mirrors = []
     try {
         await stopContainers(stackHubs(stacks), hubs, deps)
     } catch (err) {
-        return abortBeforeAnyWipe('a rail hub', err, hubs, deps)
+        await abortBeforeAnyWipe('a rail hub', err, hubs, deps)
+        return null
     }
     try {
         await stopContainers(stacks.flatMap(stack => stack.mirrors), mirrors, deps)
     } catch (err) {
-        return abortBeforeAnyWipe('a checkpoint mirror', err, mirrors.concat(hubs), deps)
+        await abortBeforeAnyWipe('a checkpoint mirror', err, mirrors.concat(hubs), deps)
+        return null
     }
-    const targets = stackHubs(stacks).concat(stacks.flatMap(stack => stack.mirrors))
+    return { hubs, mirrors }
+}
+
+function validatorQueryCount(stack, database, table, query, deps) {
+    return queryCount(stack, database, table, query, deps)
+}
+
+async function prepareResetBackup(stacks, tables, stopped, deps) {
+    let checkpointBackup
+    try {
+        const backup = deps.writeCheckpointBackup || writeCheckpointBackup
+        checkpointBackup = await backup(stacks, tables, deps)
+    } catch (err) {
+        await restoreAfterPreWipeFailure(err, stopped, deps)
+    }
     let validatorReport = null
     if (tables.withValidatorState) {
         try {
-            validatorReport = await prepareValidatorStateReset(stacks, deps, queryCount)
+            validatorReport = await prepareValidatorStateReset(
+                stacks, deps, validatorQueryCount, checkpointBackup.path)
+            console.log(`Validator-state backup: ${validatorReport.backupPath}`)
         } catch (err) {
-            return restoreAfterPreWipeFailure(err, hubs.concat(mirrors), deps)
+            await restoreAfterPreWipeFailure(err, stopped, deps)
         }
     }
+    return { checkpointBackup, validatorReport }
+}
+
+async function finishReset(stacks, tables, stopped, validatorReport, deps) {
+    const targets = stackHubs(stacks).concat(stacks.flatMap(stack => stack.mirrors))
     try {
         await rebuildCheckpointTables(stacks, tables, deps)
         if (tables.withValidatorState) {
-            await finishValidatorStateReset(stacks, validatorReport, deps, queryCount)
+            await finishValidatorStateReset(stacks, validatorReport, deps, validatorQueryCount)
         }
     } catch (err) {
-        return leaveTargetsDown(err, hubs.concat(mirrors), targets, deps)
+        return leaveTargetsDown(err, stopped, targets, deps, validatorReport)
     }
-    await startContainers(hubs.concat(mirrors), restartFailures, deps)
-    if (restartFailures.length > 0) {
-        console.log(`  STILL DOWN, start by hand: ${restartFailures.join(', ')}`)
-    }
+    const restartFailures = []
+    await startContainers(stopped, restartFailures, deps)
+    if (restartFailures.length > 0) console.log(`  STILL DOWN, start by hand: ${restartFailures.join(', ')}`)
     await refreshStatus(deps)
-    if (restartFailures.length) throw new Error('Services failed to restart: ' + restartFailures.join(', '))
+    if (restartFailures.length) {
+        throw new Error([
+            'Services failed to restart: ' + restartFailures.join(', '),
+            ...validatorRecoveryLines(validatorReport)
+        ].join('\n'))
+    }
     if (validatorReport) printValidatorStateSummary(validatorReport)
     return true
 }
 
-module.exports = { resetHubCheckpoints }
+async function resetHubCheckpoints(force, overrides = {}, options = {}) {
+    const deps = { ...hubCheckpointDefaults, ...overrides }
+    const tables = resetTables(!!options.withCapabilities, !!options.withValidatorState)
+    const mirrorChains = parseMirrorChains(options.mirrorChains)
+    if (deps.EXTERNAL_DB) deps.externalDb = await deps.getExternalDbConfig()
+    else deps.mariadbPassword = await deps.rootPassword()
+    const listed = await deps.execFileAsync('docker', ['ps', '-a', '--no-trunc', '--format', '{{json .}}'])
+    const stacks = railStacks(parseContainerList(listed), deps, mirrorChains)
+    await prepareCheckpointTargets(stacks, tables, deps)
+    if (options.dryRun) {
+        await printDryRun(stacks, tables, deps)
+        return true
+    }
+    if (!force && !(await confirmHubCheckpointReset(stacks, tables, deps))) return false
+    const stoppedGroups = await stopResetTargets(stacks, deps)
+    if (!stoppedGroups) return false
+    const stopped = stoppedGroups.hubs.concat(stoppedGroups.mirrors)
+    const { validatorReport } = await prepareResetBackup(stacks, tables, stopped, deps)
+    return finishReset(stacks, tables, stopped, validatorReport, deps)
+}
+
+module.exports = { resetHubCheckpoints, writeCheckpointBackup }
