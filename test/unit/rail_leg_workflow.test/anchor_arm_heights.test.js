@@ -20,8 +20,14 @@ const yaml = require('js-yaml')
 const ROOT = path.join(__dirname, '../../..')
 const WORKFLOW = path.join(ROOT, '.github/workflows/rail-leg.yml')
 const ENV_WRITER = path.join(ROOT, 'scripts/rail_leg_env.js')
+const ARM_INPUT_ENVS = [
+    'XC_ANCHOR_FOLD_REGTEST_ACTIVATION',
+    'XC_ANCHOR_STAKE_REGTEST_ACTIVATION',
+    'XC_ANCHOR_SLASH_REGTEST_ACTIVATION',
+]
 const ARM_ENVS = [
     'XC_ANCHOR_FOLD_REGTEST_ACTIVATION',
+    'XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION',
     'XC_ANCHOR_STAKE_REGTEST_ACTIVATION',
     'XC_ANCHOR_SLASH_REGTEST_ACTIVATION',
 ]
@@ -109,7 +115,7 @@ function defineWorkflowInputTests () {
     it('declares three optional inputs and resolves them before any stack install', function () {
         const doc = loadWorkflow()
         const inputs = doc.on.workflow_dispatch.inputs
-        for (const name of ARM_ENVS) {
+        for (const name of ARM_INPUT_ENVS) {
             expect(inputs[name].required, name).to.equal(false)
             expect(findStep(doc, 'Resolve the anchor arm height').env[name], name)
                 .to.equal('${{ inputs.' + name + ' }}')
@@ -127,6 +133,12 @@ function defineResolutionTests () {
         expect(parseAssignments(out)).to.deep.equal(Object.fromEntries(ARM_ENVS.map((name) => [name, '42'])))
         expectNoActivationValues(result.stdout)
         expect(ARM_ENVS.filter((name) => result.stdout.includes(name))).to.deep.equal(ARM_ENVS)
+    })
+
+    it('writes the row-root rail config key at the resolved anchor height', function () {
+        const { out, result } = resolveArms({ XC_ANCHOR_FOLD_REGTEST_ACTIVATION: '42' })
+        expect(result.status, result.stderr).to.equal(0)
+        expect(parseAssignments(out).XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION).to.equal('42')
     })
 
     it('exports nothing when unset and rejects conflicting or invalid heights', function () {
@@ -156,7 +168,7 @@ function defineResolutionTests () {
 function defineStackPropagationTests () {
     it('puts the same height in the standing stack and both indexer configs', function () {
         const setup = driveSetupSteps('42')
-        const expected = Object.fromEntries(ARM_ENVS.map((name) => [name, '42']))
+        const expected = Object.fromEntries(ARM_INPUT_ENVS.map((name) => [name, '42']))
         expect(parseAssignments(path.join(setup.runnerTemp, 'stack.env'))).to.include(expected)
         expect(parseAssignments(path.join(setup.dir, 'config/bitcoin-regtest'))).to.include(expected)
         expect(parseAssignments(path.join(setup.dir, 'config/dogecoin-regtest'))).to.include(expected)
@@ -169,7 +181,7 @@ function defineStackPropagationTests () {
             path.join(setup.dir, 'config/bitcoin-regtest'),
             path.join(setup.dir, 'config/dogecoin-regtest'),
         ]) {
-            expect(parseAssignments(file)).to.not.have.any.keys(ARM_ENVS)
+            expect(parseAssignments(file)).to.not.have.any.keys(ARM_INPUT_ENVS)
         }
     })
 }

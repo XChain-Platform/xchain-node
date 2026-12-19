@@ -79,10 +79,13 @@ const LIST_VIEWS = {
     // TRUST_PROXY is the one way to give sync per-client rate-limit buckets
     // behind its reverse proxy.
     SYNC_PASSTHROUGH_ENV: ['sync passthrough', [
-        "INDEX_MAP_PARITY_CHECK", "TRUST_PROXY", "XC_ANCHOR_FOLD_REGTEST_ACTIVATION"
+        "INDEX_MAP_PARITY_CHECK", "TRUST_PROXY", "XC_ANCHOR_FOLD_REGTEST_ACTIVATION",
+        "XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION"
     ]],
     // Shared explorer settings whose names are read from a passthrough list.
-    EXPLORER_PASSTHROUGH_ENV: ['explorer passthrough', ["XC_ANCHOR_FOLD_REGTEST_ACTIVATION"]],
+    EXPLORER_PASSTHROUGH_ENV: ['explorer passthrough', [
+        "XC_ANCHOR_FOLD_REGTEST_ACTIVATION", "XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION"
+    ]],
     // The indexer's regtest genesis bootstrap (ConfigService genesisPassthroughVars).
     INDEXER_GENESIS_ENV: ['indexer genesis', [
         "XCHAIN_GENESIS_BLOCK", "XCHAIN_GENESIS_LEDGER_HASH", "XCHAIN_GENESIS_DUMP_HASH",
