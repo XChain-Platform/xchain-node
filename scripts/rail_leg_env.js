@@ -35,8 +35,14 @@ const path = require('path')
 const { execFileSync } = require('child_process')
 
 const CONFIG_DIR = path.resolve(__dirname, '..', 'config')
+const ANCHOR_ARM_INPUT_ENVS = Object.freeze([
+    'XC_ANCHOR_FOLD_REGTEST_ACTIVATION',
+    'XC_ANCHOR_STAKE_REGTEST_ACTIVATION',
+    'XC_ANCHOR_SLASH_REGTEST_ACTIVATION',
+])
 const ANCHOR_ARM_ENVS = Object.freeze([
     'XC_ANCHOR_FOLD_REGTEST_ACTIVATION',
+    'XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION',
     'XC_ANCHOR_STAKE_REGTEST_ACTIVATION',
     'XC_ANCHOR_SLASH_REGTEST_ACTIVATION',
 ])
@@ -52,7 +58,7 @@ const LEG_EXPECT_ENVS = Object.freeze([
 ])
 
 function anchorArmHeight (env = process.env) {
-    const configured = ANCHOR_ARM_ENVS
+    const configured = ANCHOR_ARM_INPUT_ENVS
         .map((name) => [name, env[name]])
         .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
         .map(([name, value]) => [name, String(value).trim()])

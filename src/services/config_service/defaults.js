@@ -295,11 +295,14 @@ function configureManagedHubDiscovery(defaultValues, module) {
     }
 }
 
-// Host sync settings reach the xchain-sync server container only. The fold arm
-// keeps its regtest reorg-reset archive-head selection aligned with the indexer.
+// Host sync settings reach the xchain-sync server container only. The anchor
+// arms keep regtest archive-head selection aligned with the indexer.
 function configureSyncPassthrough(defaultValues, module) {
     if (module !== SYNC_MODULE_NAME) return
-    for (const k of ["INDEX_MAP_PARITY_CHECK", "TRUST_PROXY", "XC_ANCHOR_FOLD_REGTEST_ACTIVATION"]) {
+    for (const k of [
+        "INDEX_MAP_PARITY_CHECK", "TRUST_PROXY", "XC_ANCHOR_FOLD_REGTEST_ACTIVATION",
+        "XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION"
+    ]) {
         if (config.SYNC_PASSTHROUGH_ENV[k] !== undefined && config.SYNC_PASSTHROUGH_ENV[k] !== "") {
             defaultValues[k] = config.SYNC_PASSTHROUGH_ENV[k]
         }
@@ -340,9 +343,11 @@ function configureSharedAfterHubKey(defaultValues, module) {
     configureExplorerHubFeed(defaultValues, module)
     configureSyncPassthrough(defaultValues, module)
     if (module === EXPLORER_MODULE_NAME) {
-        const foldArm = config.EXPLORER_PASSTHROUGH_ENV.XC_ANCHOR_FOLD_REGTEST_ACTIVATION
-        if (foldArm !== undefined && foldArm !== "") {
-            defaultValues.XC_ANCHOR_FOLD_REGTEST_ACTIVATION = foldArm
+        for (const key of [
+            "XC_ANCHOR_FOLD_REGTEST_ACTIVATION", "XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION"
+        ]) {
+            const value = config.EXPLORER_PASSTHROUGH_ENV[key]
+            if (value !== undefined && value !== "") defaultValues[key] = value
         }
         if (config.EXPLORER_VM_QUERY_ENABLED !== undefined && config.EXPLORER_VM_QUERY_ENABLED !== "") {
             defaultValues.EXPLORER_VM_QUERY_ENABLED = config.EXPLORER_VM_QUERY_ENABLED
