@@ -5,7 +5,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-const { expect, makeServiceWithConfig } = require('./helpers.test')
+const { expect, makeServiceWithConfig } = require('../helpers.test')
 
 const VAR = 'XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION'
 
