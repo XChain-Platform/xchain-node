@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-19
+
+### Changed
+
+- Back up and scope external hub checkpoint resets before rebuilding validator state.
+
+### Fixed
+
+- Preserve reset failures and report validator checkpoint recovery details.
+
 ## [1.0.5] - 2026-12-17
 
 ### Fixed
