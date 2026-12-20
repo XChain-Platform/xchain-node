@@ -148,6 +148,8 @@ jobs:
       - name: Check out declared sibling repositories
         id: siblings
         uses: XChain-Platform/.github/actions/checkout-siblings@master # one definition for every call site; see the action for why this tracks master
+        with:
+          ref: ${{ startsWith(github.base_ref, 'release/') && github.base_ref || startsWith(github.head_ref, 'release/') && github.head_ref || '' }}
 
       - name: Use Node.js 22
         uses: actions/setup-node@v4
