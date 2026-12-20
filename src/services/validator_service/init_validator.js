@@ -75,6 +75,14 @@ let { resolveNetwork, pubkeyFromSeedHex, defaultCapabilityConfig, isInitialized,
 let { getLogger } = require('../../observability/logger')
 let logger = getLogger()
 
+// Bootstrap seeds per P2P port. Mainnet validators publish their P2P port on 10021
+// to 10025, one per host, because port 10001 on those hosts answers for a hub that
+// is not a validator; testnet validators listen on 10002 directly.
+const BOOTSTRAP_SEEDS_BY_P2P_PORT = Object.freeze({
+    10001: Object.freeze(['01', '02', '03', '04', '05'].map((n, i) => 'ws://validator' + n + '.xchain.io:' + (10021 + i))),
+    10002: Object.freeze(['01', '02', '03', '04', '05'].map(n => 'ws://validator' + n + '.xchain.io:10002'))
+})
+
 /**
  * Resolve the host's hub credential for this init run.
  *
@@ -240,8 +248,8 @@ function prepareValidatorSettings(opts, pubkey) {
     // looking healthy. Default to the bootstrap set; --seed-nodes overrides.
     // The PORT selects the network, so a wrong port reaches the wrong federation.
     let seedNodesDefaulted = false
-    if (seedNodes.length === 0 && (p2pPort === 10001 || p2pPort === 10002)) {
-        seedNodes = ['01','02','03','04','05'].map(n => 'ws://validator' + n + '.xchain.io:' + p2pPort)
+    if (seedNodes.length === 0 && BOOTSTRAP_SEEDS_BY_P2P_PORT[p2pPort]) {
+        seedNodes = BOOTSTRAP_SEEDS_BY_P2P_PORT[p2pPort].slice()
         seedNodesDefaulted = true
     }
 
@@ -330,8 +338,8 @@ function reportValidatorInitialization(state) {
     if (seedNodes.length === 0)
         logger.info('  NOTE: no SEED_NODES set. Add peer addresses (--seed-nodes host:port,...) to join the gossip mesh.')
     else if (seedNodesDefaulted)
-        logger.info('  SEED_NODES: defaulted to the five validator01-05.xchain.io bootstrap peers on port ' +
-                    p2pPort + '. Override with --seed-nodes host:port,... if you peer elsewhere.')
+        logger.info('  SEED_NODES: defaulted to the five validator01-05.xchain.io bootstrap peers (' +
+                    seedNodes.join(', ') + '). Override with --seed-nodes host:port,... if you peer elsewhere.')
     if (!network)
         logger.info('  NOTE: network unknown (non-standard port). The hub needs HUB_NETWORK in the host .env.')
     logger.info('  cross_chain needs a BTC RPC endpoint in ' + CAPS_FILE + ' or must be listed under DISABLED_CAPABILITIES.')
