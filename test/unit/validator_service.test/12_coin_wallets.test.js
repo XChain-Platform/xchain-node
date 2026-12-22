@@ -231,6 +231,31 @@ describe('ValidatorService', function () {
             expect(result.SEED_NODES).to.deep.equal([])
         })
     })
+
+    describe('mainnet bootstrap seeds', function () {
+
+        // Ports on the validator hosts that answer for a hub that is not a validator.
+        const NON_VALIDATOR_PORTS = ['10000', '10001']
+
+        it('seeds each mainnet validator on its own published port, never a non-validator hub', async function () {
+            for (const opts of [{ network: 'mainnet' }, { p2pPort: '10001' }]) {
+                const vs = loadValidatorService(makeFs())
+                const result = await vs.initValidator(Object.assign({ wallets: false }, opts))
+                expect(result.P2P_PORT).to.equal(10001)
+                expect(result.SEED_NODES).to.deep.equal(['01', '02', '03', '04', '05']
+                    .map((n, i) => 'ws://validator' + n + '.xchain.io:' + (10021 + i)))
+                for (const seed of result.SEED_NODES) {
+                    expect(NON_VALIDATOR_PORTS, seed).to.not.include(seed.split(':').pop())
+                }
+            }
+        })
+
+        it('keeps an explicit seed list over the defaults', async function () {
+            const vs = loadValidatorService(makeFs())
+            const result = await vs.initValidator({ network: 'mainnet', wallets: false, seedNodes: 'peer.test:10021' })
+            expect(result.SEED_NODES).to.deep.equal(['peer.test:10021'])
+        })
+    })
 })
 
 describe('ValidatorService', function () {

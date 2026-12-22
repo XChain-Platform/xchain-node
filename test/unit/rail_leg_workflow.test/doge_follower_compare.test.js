@@ -25,6 +25,12 @@ const ARM_INPUTS = [
     'XC_ANCHOR_STAKE_REGTEST_ACTIVATION',
     'XC_ANCHOR_SLASH_REGTEST_ACTIVATION',
 ]
+const ARM_OUTPUTS = [
+    'XC_ANCHOR_FOLD_REGTEST_ACTIVATION',
+    'XC_ANCHOR_ROW_ROOT_REGTEST_ACTIVATION',
+    'XC_ANCHOR_STAKE_REGTEST_ACTIVATION',
+    'XC_ANCHOR_SLASH_REGTEST_ACTIVATION',
+]
 
 function loadWorkflow () {
     return yaml.load(fs.readFileSync(WORKFLOW, 'utf8'))
@@ -92,7 +98,7 @@ describe('rail-leg.yml DOGE follower comparison: arm wiring', function () {
 
             expect(assignments(githubOutput), input).to.deep.equal({ height: '42' })
             expect(assignments(githubEnv), input)
-                .to.deep.equal(Object.fromEntries(ARM_INPUTS.map((name) => [name, '42'])))
+                .to.deep.equal(Object.fromEntries(ARM_OUTPUTS.map((name) => [name, '42'])))
         }
     })
 
