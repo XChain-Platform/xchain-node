@@ -23,9 +23,11 @@ async function runCommand(args, overrides = {}) {
     const input = []
     const logs = []
     const secret = 'root-password-secret'
+    const containerId = 'a'.repeat(64)
     const deps = {
         askMariadbRootPassword: sinon.stub().resolves(secret),
-        getDatabaseContainerId: sinon.stub().resolves('database-container-id'),
+        getDatabaseContainerId: sinon.stub().resolves(containerId),
+        resolveContainerIdByName: sinon.stub().resolves(containerId),
         dockerMariadbArgs: (id, command, options) => ['exec', ...(options && options.interactive ? ['-i'] : []), '-e', 'MYSQL_PWD', id, ...command],
         mariadbEnv: password => ({ MYSQL_PWD: password }),
         spawn: sinon.stub().callsFake((file, spawnArgs, options) => {
@@ -35,6 +37,7 @@ async function runCommand(args, overrides = {}) {
             return child
         }),
         stdin: Readable.from(['SHOW DATABASES LIKE \'XChain\\_%\'\n']),
+        releaseCommandLock: sinon.stub(),
         redactSecrets: message => String(message).split(secret).join('<redacted>'),
         ...overrides
     }
@@ -60,14 +63,46 @@ describe('CLI db-root-run', function () {
         expect(result.calls).to.have.length(1)
         expect(result.calls[0].file).to.equal('docker')
         expect(result.calls[0].args).to.deep.equal([
-            'exec', '-i', '-e', 'MYSQL_PWD', 'database-container-id', 'mariadb', '-u', 'root', '-N'
+            'exec', '-i', '-e', 'MYSQL_PWD', 'a'.repeat(64), 'mariadb', '-u', 'root', '-N'
         ])
         expect(result.calls[0].options.env).to.deep.equal({ MYSQL_PWD: result.secret })
         expect(JSON.stringify(result.calls[0].args)).to.not.include(result.secret)
         expect(result.logs).to.not.include(result.secret)
         expect(result.input).to.equal("SHOW DATABASES LIKE 'XChain\\_%'\n")
+        expect(result.deps.releaseCommandLock.called).to.equal(false)
+        expect(result.deps.resolveContainerIdByName.called).to.equal(false)
     })
 
+    it('runs when the expected container resolves to this CLI database container', async function () {
+        const result = await runCommand(['--expect-container', 'selected-db', 'query'])
+        expect(result.exitCode).to.equal(0)
+        expect(result.deps.resolveContainerIdByName.calledOnceWith('selected-db')).to.equal(true)
+        expect(result.deps.spawn.calledOnce).to.equal(true)
+    })
+
+    it('refuses a container mismatch before fetching credentials or spawning', async function () {
+        const result = await runCommand(['--expect-container', 'selected-db', 'query'], {
+            resolveContainerIdByName: sinon.stub().resolves('b'.repeat(64))
+        })
+        expect(result.exitCode).to.equal(1)
+        expect(result.deps.askMariadbRootPassword.called).to.equal(false)
+        expect(result.deps.spawn.called).to.equal(false)
+        expect(result.logs).to.include('container mismatch')
+    })
+
+    it('refuses an invalid or unresolvable expected container before spawning', async function () {
+        const unsafe = await runCommand(['--expect-container', '../bad', 'query'])
+        expect(unsafe.deps.resolveContainerIdByName.called).to.equal(false)
+        expect(unsafe.deps.spawn.called).to.equal(false)
+        const missing = await runCommand(['--expect-container', 'missing-db', 'query'], {
+            resolveContainerIdByName: sinon.stub().rejects(new Error('No such container'))
+        })
+        expect(missing.exitCode).to.equal(1)
+        expect(missing.deps.spawn.called).to.equal(false)
+    })
+})
+
+describe('CLI db-root-run', function () {
     it('streams a dump and propagates the database child exit code', async function () {
         const result = await runCommand(['dump', 'XChain_$A'], { childExitCode: 7 })
         expect(result.exitCode).to.equal(7)
@@ -75,6 +110,9 @@ describe('CLI db-root-run', function () {
             'mariadb-dump', '-u', 'root', '--single-transaction', '--routines', '--triggers', 'XChain_$A'
         ])
         expect(JSON.stringify(result.calls[0].args)).to.not.include(result.secret)
+        expect(result.deps.releaseCommandLock.calledOnce).to.equal(true)
+        expect(result.deps.askMariadbRootPassword.calledBefore(result.deps.releaseCommandLock)).to.equal(true)
+        expect(result.deps.releaseCommandLock.calledBefore(result.deps.spawn)).to.equal(true)
     })
 
     it('refuses an unsafe database name before resolving or spawning', async function () {

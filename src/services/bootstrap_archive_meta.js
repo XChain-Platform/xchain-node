@@ -34,8 +34,9 @@
  * archive's only once the caller has verified the wrapper's signature: a read
  * before that is a claim, and no outcome may rest on it until the signature
  * check has run (the restore paths verify before they act on it). An archive
- * published before this member existed reads as "height unknown", never as an
- * error: the restore still works, it just cannot compare.
+ * published before this member existed reads as "height unknown": the restore
+ * still works, it just cannot compare. A present unreadable member is refused
+ * by the authenticated identity gate.
  ********************************************************************/
 
 const fs   = require('fs')
@@ -147,7 +148,8 @@ function readLeadingArchiveMember(archivePath, memberName, { maxBytes = META_MAX
 }
 
 // The parsed metadata of a published bootstrap archive, or null when the
-// archive predates the member or the member does not parse. `height` is an
+// leading member is absent or does not parse. The authenticated identity gate
+// distinguishes those cases from its verified member list. `height` is an
 // integer or null.
 async function readBootstrapArchiveMeta(archivePath) {
     const body = await readLeadingArchiveMember(archivePath, BOOTSTRAP_META_MEMBER)

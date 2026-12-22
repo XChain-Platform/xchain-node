@@ -43,7 +43,7 @@ async function rehearsalArchive(coin, network, fileName, deps) {
     const workDir = deps.getWorkDir(coin, network, `${module}-rehearsal`)
     const staged = await deps.bootstrap.stageVerifiedArchive(archivePath, workDir)
     try {
-        const members = await deps.assertArchiveIdentity(staged.stagedPath, { module, coin, network })
+        const { members } = await deps.assertArchiveIdentity(staged.stagedPath, { module, coin, network })
         const innerWorkDir = deps.path.join(staged.stagingDir, 'inner')
         const inner = await deps.bootstrap.ensureVerifiedInnerArchive(
             staged.stagedPath, innerWorkDir, 'dump.sql.gz', 'dump.sha256', members

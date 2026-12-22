@@ -86,6 +86,7 @@ function restartErrorHarness() {
         delete process.env.XCHAIN_NODE_AUTOHEAL_STATE_DIR
         delete process.env.XCHAIN_NODE_AUTOHEAL_GRACE_MS
         delete process.env.XCHAIN_NODE_AUTOHEAL_COOLDOWN_MS
+        delete process.env.XCHAIN_NODE_AUTOHEAL_STOPPED_POLICY
         fs.rmSync(h.stateDir, { recursive: true, force: true })
     })
     return h
@@ -202,5 +203,52 @@ describe('AutohealService', () => {
         expect(unattended.escalated[0].containerId).to.equal('left-down')
         expect(h.service.autohealExitCode(unattended)).to.equal(2)
         expect(state.stoppedByAutoheal['left-down']).to.equal(true)
+    })
+})
+
+describe('AutohealService', () => {
+    const h = restartErrorHarness()
+
+    it('resumes an autoheal-stopped container when the site opts in', async () => {
+        process.env.XCHAIN_NODE_AUTOHEAL_STOPPED_POLICY = 'resume'
+        h.stubs.db.getAllModuleContainers.resolves([registryRow('xchain-indexer', 'policy-resume')])
+        h.stubs.getStatusFromContainer.resolves(inspectStatus('unhealthy', [], 'exited'))
+        fs.writeFileSync(path.join(h.stateDir, 'autoheal-state.json'), JSON.stringify({
+            restarts: {}, unhealthySince: {}, restartCount: {},
+            stoppedByAutoheal: { 'policy-resume': true }
+        }))
+
+        const result = await h.service.runAutoheal({ now: NOW })
+        const state = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'autoheal-state.json'), 'utf8'))
+
+        expect(h.stubs.startContainer.calledOnceWith('policy-resume')).to.equal(true)
+        expect(result.restarted[0].containerId).to.equal('policy-resume')
+        expect(state.stoppedByAutoheal).to.not.have.property('policy-resume')
+        expect(state.resumeFailures).to.not.have.property('policy-resume')
+    })
+
+    it('backs off failed policy resumes and stops at the retry limit', async () => {
+        process.env.XCHAIN_NODE_AUTOHEAL_STOPPED_POLICY = 'resume'
+        process.env.XCHAIN_NODE_AUTOHEAL_COOLDOWN_MS = '1000'
+        h.stubs.db.getAllModuleContainers.resolves([registryRow('xchain-indexer', 'policy-limit')])
+        h.stubs.getStatusFromContainer.resolves(inspectStatus('unhealthy', [], 'exited'))
+        h.stubs.startContainer.rejects(new Error('port is already allocated'))
+        fs.writeFileSync(path.join(h.stateDir, 'autoheal-state.json'), JSON.stringify({
+            restarts: {}, unhealthySince: {}, restartCount: {},
+            stoppedByAutoheal: { 'policy-limit': true }
+        }))
+
+        await h.service.runAutoheal({ now: NOW })
+        const held = await h.service.runAutoheal({ now: NOW + 500 })
+        await h.service.runAutoheal({ now: NOW + 1000 })
+        const limited = await h.service.runAutoheal({ now: NOW + 3000 })
+        const afterLimit = await h.service.runAutoheal({ now: NOW + 10000 })
+        const state = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'autoheal-state.json'), 'utf8'))
+
+        expect(held.skipped[0].reason).to.equal('inside stopped-container resume backoff')
+        expect(h.stubs.startContainer.callCount).to.equal(3)
+        expect(limited.escalated[0]).to.include({ containerId: 'policy-limit', attempts: 3 })
+        expect(afterLimit.escalated[0]).to.include({ containerId: 'policy-limit', attempts: 3 })
+        expect(state.resumeFailures['policy-limit']).to.deep.equal({ count: 3, lastAttemptMs: NOW + 3000 })
     })
 })

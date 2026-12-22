@@ -126,9 +126,11 @@ function registerRehearsalLockTests() {
 function registerDbRootRunDispatchTest() {
     it('db-root-run skips preCheck so its stdout stays a clean database stream', async function () {
         const deps = await run(['db-root-run'])
-        expect(deps.acquireCommandLock.called).to.be.false
+        expect(deps.acquireCommandLock.calledOnceWith({ command: 'db-root-run', waitMs: 15000 })).to.be.true
         expect(deps.preCheck.called).to.be.false
+        expect(deps.release.called).to.be.false
         expect(deps.action.calledOnce).to.be.true
+        expect(deps.action.firstCall.args.at(-1).commandLockRelease).to.equal(deps.release)
     })
 }
 

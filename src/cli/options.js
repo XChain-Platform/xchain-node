@@ -124,7 +124,7 @@ function registerAutoheal(program, deps) {
         .command('autoheal')
         .description('Restart containers stuck in the Docker "unhealthy" state (opt-in per service); one-shot, cron/timer safe')
         .option('--dry-run', 'report restart candidates without acting')
-        .option('--resume-stopped', 'retry starting a container that an earlier autoheal restart left stopped')
+        .option('--resume-stopped', 'retry immediately when an earlier autoheal restart left a container stopped')
         .action(async (options) => {
             const { runAutoheal, autohealExitCode } = loadModule('./services/autoheal_service')
             const result = await runAutoheal({

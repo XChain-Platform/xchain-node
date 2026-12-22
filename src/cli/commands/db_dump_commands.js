@@ -7,10 +7,21 @@
  ********************************************************************/
 'use strict'
 
-const { spawn } = require('child_process')
+const { execFile, spawn } = require('child_process')
+const { promisify } = require('util')
 const database = require('../../services/database_service')
 const { dockerMariadbArgs, mariadbEnv } = require('../../utils/docker_mariadb')
 const { redactSecrets } = require('../../utils/helpers')
+const execFileAsync = promisify(execFile)
+
+async function resolveContainerIdByName(name) {
+    const { stdout } = await execFileAsync('docker', [
+        'inspect', '--type', 'container', '--format', '{{.Id}}', name
+    ])
+    const id = String(stdout).trim()
+    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error(`docker inspect ${name} returned no container id`)
+    return id
+}
 
 function commandDependencies(overrides = {}) {
     return {
@@ -18,6 +29,7 @@ function commandDependencies(overrides = {}) {
         stdin: process.stdin,
         askMariadbRootPassword: database.askMariadbRootPassword,
         getDatabaseContainerId: database.getDatabaseContainerId,
+        resolveContainerIdByName,
         dockerMariadbArgs,
         mariadbEnv,
         redactSecrets,
@@ -41,13 +53,24 @@ function childExitCode(child) {
     })
 }
 
-async function runDbRootCommand(mode, databaseName, injected = {}) {
+async function runDbRootCommand(mode, databaseName, injected = {}, options = {}) {
     const deps = commandDependencies(injected)
     assertDumpArguments(mode, databaseName)
+    if (options.expectContainer && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(options.expectContainer)) {
+        throw new Error('unsafe expected container name')
+    }
     const containerId = await deps.getDatabaseContainerId()
     if (!containerId) throw new Error('MariaDB container not found')
+    if (options.expectContainer) {
+        const expectedId = await deps.resolveContainerIdByName(options.expectContainer)
+        if (expectedId !== containerId) {
+            throw new Error(`container mismatch: ${options.expectContainer} resolves to ${expectedId.slice(0, 12)}, ` +
+                `but this CLI resolves ${containerId.slice(0, 12)}; use a CLI configured for that stack's NODE_PREFIX`)
+        }
+    }
     const rootPassword = await deps.askMariadbRootPassword()
     if (!rootPassword) throw new Error('no MariaDB root password is available')
+    if (mode === 'dump' && deps.releaseCommandLock) deps.releaseCommandLock()
     const command = mode === 'query'
         ? ['mariadb', '-u', 'root', '-N']
         : ['mariadb-dump', '-u', 'root', '--single-transaction', '--routines', '--triggers', databaseName]
@@ -65,11 +88,15 @@ function registerDbDumpCommands(program, injected = {}) {
     const deps = commandDependencies(injected)
     program.command('db-root-run')
         .description('Run a root MariaDB query or dump through the shared credential resolver')
+        .option('--expect-container <name>', 'refuse unless this CLI resolves the same database container')
         .argument('<mode>', '(query, dump)')
         .argument('[database]', 'database name required by dump mode')
-        .action(async (mode, databaseName) => {
+        .action(async (mode, databaseName, options, actionCommand) => {
             try {
-                return process.exit(await runDbRootCommand(mode, databaseName, deps))
+                return process.exit(await runDbRootCommand(mode, databaseName, {
+                    ...deps,
+                    releaseCommandLock: actionCommand.commandLockRelease || deps.releaseCommandLock
+                }, options))
             } catch (err) {
                 console.error('db-root-run failed: ' + deps.redactSecrets(err && err.message ? err.message : err))
                 return process.exit(1)

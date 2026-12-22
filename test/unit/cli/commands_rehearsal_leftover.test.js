@@ -50,7 +50,10 @@ function loadHarness() {
             }
         },
         '../services/bootstrap_service/restore_archive': {
-            assertArchiveIdentity: async archive => archiveReads.push(archive)
+            assertArchiveIdentity: async archive => {
+                archiveReads.push(archive)
+                return { members: null, meta: null }
+            }
         },
         '../services/bootstrap_service/workspace': { getWorkDir: () => workDir },
         '../services/database_service': {

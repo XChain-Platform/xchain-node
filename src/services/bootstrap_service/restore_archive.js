@@ -89,8 +89,8 @@ class BootstrapNodeTipRefusedError extends Error {
     }
 }
 
-async function assertNodeTipAllowsRestore(coin, network, module, archivePath, nodeTip) {
-    const assessment = nodeTip || await assessNodeTipForRestore({ coin, network, module, archivePath })
+async function assertNodeTipAllowsRestore(coin, network, module, archivePath, nodeTip, archiveMeta) {
+    const assessment = nodeTip || await assessNodeTipForRestore({ coin, network, module, archivePath, archiveMeta })
     if (assessment.refuse) throw new BootstrapNodeTipRefusedError(assessment)
     return assessment
 }
@@ -121,6 +121,10 @@ async function assertArchiveIdentity(archivePath, target, suppliedMembers) {
             archivePath, members, BOOTSTRAP_META_MEMBER, META_MAX_BYTES)
         meta = parseBootstrapMeta(body)
     }
+    if (!meta && members.some(member => path.basename(member) === BOOTSTRAP_META_MEMBER)) {
+        throw new BootstrapIntegrityError(`Bootstrap archive ${archivePath} has bootstrap.json, but it is not readable format-1 metadata; its identity cannot be checked against the restore target. ` +
+            'Refusing to restore; nothing was stopped or wiped. Use an updated xchain-node for a newer metadata format.')
+    }
     const identity = compareArchiveIdentity(meta, target)
     const label = (id) => `${id.module} ${id.coin}/${id.network}`
     if (identity.status === 'mismatch') {
@@ -130,25 +134,22 @@ async function assertArchiveIdentity(archivePath, target, suppliedMembers) {
             'Refusing to restore; nothing was stopped or wiped.'
         )
     }
-    // Legacy archives carry no identity: say it could not be checked, then restore as before.
+    // Only legacy archives with no metadata carry no identity: say it could not be checked, then restore as before.
     if (identity.status === 'unchecked') {
         logger.info(`Note: the bootstrap archive does not declare its ${identity.unchecked.join('/')}, so that part of its identity cannot be checked against ${label(target)}.`)
     }
-    return members
+    return { members, meta }
 }
-
 async function inspectAndExtractArchive(coin, network, module, archivePath, workDir, options, innerName, checksumName) {
     const staged = options.stagedArchive || await stageVerifiedArchive(archivePath, workDir)
     try {
-        let members = staged.members
-        if (!options.stagedArchive) {
-            members = await assertArchiveIdentity(staged.stagedPath, { module, coin, network })
-        }
+        const identity = options.stagedArchive ? { members: staged.members } :
+            await assertArchiveIdentity(staged.stagedPath, { module, coin, network })
         await ensureDatabasePool()
-        await assertNodeTipAllowsRestore(coin, network, module, staged.stagedPath, options.nodeTip)
+        await assertNodeTipAllowsRestore(coin, network, module, staged.stagedPath, options.nodeTip, identity.meta)
         const innerWorkDir = path.join(staged.stagingDir, 'inner')
         const inner = await ensureVerifiedInnerArchive(
-            staged.stagedPath, innerWorkDir, innerName, checksumName, members)
+            staged.stagedPath, innerWorkDir, innerName, checksumName, identity.members)
         const verifiedInner = await openVerifiedInnerArchive(inner.path, inner.sha256)
         const cleanupStaged = staged.cleanup
         staged.cleanup = () => {

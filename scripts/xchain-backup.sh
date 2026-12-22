@@ -18,6 +18,9 @@
 # Credential safety: the direct path sources the DB container's own root env.
 # When that env is absent, the CLI resolver hands the password to docker by env
 # name only, so the secret never reaches argv or any file this script writes.
+# Resolver mode refuses unless this CLI resolves XCHAIN_DB_CONTAINER as its own
+# database container. Use a CLI configured for that stack's NODE_PREFIX when
+# backing up another prefix whose container has no root-password environment.
 # Database names are allowlisted before they reach a shell, path or remote command.
 #
 # This is a DR backup, distinct from `xchain-node bootstrap create` (which
@@ -50,8 +53,8 @@ if docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER"
     db_dump()  { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb-dump -u root --single-transaction --routines --triggers "$1"' sh "$1"; }
   else
     DB_MODE="container (resolver)"
-    db_query() { printf '%s\n' "$1" | "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run query; }
-    db_dump()  { "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run dump "$1"; }
+    db_query() { printf '%s\n' "$1" | "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run --expect-container "$DB_CONTAINER" query; }
+    db_dump()  { "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run --expect-container "$DB_CONTAINER" dump "$1"; }
   fi
 elif sudo -n mariadb -N -e 'SELECT 1' >/dev/null 2>&1; then
   DB_MODE="native"
