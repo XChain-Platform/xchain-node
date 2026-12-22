@@ -13,6 +13,7 @@
 const sinon      = require('sinon')
 const { expect } = require('chai')
 const proxyquire = require('proxyquire').noCallThru()
+const { ReleaseIntegrityError } = require('../../../src/services/release_signature_service/release_assets')
 
 const PIN_SHA = 'a'.repeat(40)
 
@@ -37,6 +38,13 @@ function load(stubs) {
         './release_signature_service': {
             verifyManifestForTag: stubs.verifyManifestForTag
         }
+    })
+}
+
+function loadWithRealGate(stubs) {
+    return proxyquire('../../../src/services/release_manifest_service', {
+        'fs':    { readFileSync: stubs.readFileSync },
+        'axios': { get: stubs.axiosGet }
     })
 }
 
@@ -87,6 +95,37 @@ serviceSuite('the provenance gate', () => {
         await svc.resolveInstallTarget('v0.9.0', { installedVersion: '0.8.0' }).then(
             () => { throw new Error('should have rejected') },
             e => expect(e.message).to.match(/publishes no SHA256SUMS\.asc/))
+    })
+})
+
+describe('ReleaseManifestService', () => {
+    afterEach(() => {
+        delete process.env.XCHAIN_NODE_REQUIRE_SIGNED_RELEASE
+        sinon.restore()
+    })
+
+    it('keeps an asset rate limit as an availability failure through fetchManifestAtTag', async () => {
+        const localStubs = makeStubs()
+        const realGate = loadWithRealGate(localStubs)
+        const rateLimit = new Error('Request failed with status code 429')
+        rateLimit.response = {
+            status: 429,
+            headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1783529945' }
+        }
+        localStubs.axiosGet.onFirstCall().resolves(contentsResponse(manifest()))
+        localStubs.axiosGet.onSecondCall().rejects(rateLimit)
+        localStubs.axiosGet.onThirdCall().rejects(rateLimit)
+
+        const error = await realGate.fetchManifestAtTag('v0.9.0').then(
+            () => { throw new Error('should have rejected') },
+            err => err)
+
+        expect(error).to.not.be.instanceOf(ReleaseIntegrityError)
+        expect(error.message).to.match(/rate limit exhausted.*GITHUB_TOKEN/)
+        expect(error.message).to.not.match(/XCHAIN_NODE_REQUIRE_SIGNED_RELEASE/)
+        expect(error.cause).to.be.an('error')
+        expect(localStubs.axiosGet.callCount).to.equal(3)
+        realGate.clearActiveTarget()
     })
 })
 

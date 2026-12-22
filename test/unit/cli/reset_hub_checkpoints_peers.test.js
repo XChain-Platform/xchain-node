@@ -133,6 +133,28 @@ describe('CLI reset hub-checkpoints: federation peers and --with-capabilities @r
         }
         expect(state.rebuilt).to.include('Doge_Indexer.state_checkpoints')
     })
+})
+
+describe('CLI reset hub-checkpoints: federation peers and --with-capabilities @regression', function () {
+    it('refuses empty or invalid mirror scopes before any docker call', async function () {
+        const stderr = sinon.stub(process.stderr, 'write')
+        try {
+            for (const args of [['--mirror-chains', ''], ['--mirror-chains='], ['--mirror-chains', 'bitcoin:nope']]) {
+                const state = harness()
+                expect(await drive(state, args)).to.equal(1)
+                expect(state.dependencies.execFileAsync.called).to.equal(false)
+                expect(state.events).to.deep.equal([])
+            }
+        } finally {
+            stderr.restore()
+        }
+    })
+
+    it('passes a valid mirror scope through the CLI', async function () {
+        const state = harness()
+        expect(await drive(state, ['--mirror-chains', 'bitcoin:mainnet'])).to.equal(0)
+        expect(state.rebuilt).to.not.include('Doge_Indexer.state_checkpoints')
+    })
 
     it('refuses --with-capabilities on any other reset before it resets anything', async function () {
         const resetModules = sinon.stub().resolves(true)
@@ -143,6 +165,24 @@ describe('CLI reset hub-checkpoints: federation peers and --with-capabilities @r
         const stderr = sinon.stub(process.stderr, 'write')
         try {
             await program.parseAsync(['node', 'xchain-node', 'reset', 'xchain-indexer', 'dogecoin', 'regtest', '--with-capabilities'])
+        } finally {
+            exit.restore()
+            stderr.restore()
+        }
+        expect(exit.firstCall.args[0]).to.equal(1)
+        expect(resetModules.called).to.equal(false)
+    })
+
+    it('refuses an empty --mirror-chains on any other reset', async function () {
+        const resetModules = sinon.stub().resolves(true)
+        const program = new Command().exitOverride()
+        registerPreRecoveryCommands(program, { resetModules, hubCheckpointDependencies: harness().dependencies })
+        const exit = sinon.stub(process, 'exit')
+        const stderr = sinon.stub(process.stderr, 'write')
+        try {
+            await program.parseAsync([
+                'node', 'xchain-node', 'reset', 'xchain-indexer', 'dogecoin', 'regtest', '--mirror-chains', ''
+            ])
         } finally {
             exit.restore()
             stderr.restore()

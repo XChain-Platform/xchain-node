@@ -74,6 +74,7 @@ const { inspectErrorText, recordInspectFailure, logPassSummary, autohealExitCode
 const {
     classifyIndexerRecovery, defaultReadIndexerStatus, indexerRecoveryVerdict, skipNonUnhealthy
 } = require('./autoheal_service/indexer_recovery.js')
+const { stoppedContainerPolicy, handleAutohealStopped } = require('./autoheal_service/stopped_resume.js')
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
 
@@ -105,38 +106,6 @@ async function inspectCandidate(candidate, result) {
         // any other failure is reported so the pass cannot read as clean.
         recordInspectFailure(candidate, err, result)
         return false
-    }
-}
-
-async function handleAutohealStopped(candidate, state, result, dryRun, resumeStopped, now) {
-    const { module, coin, network, containerId, label, status } = candidate
-    if (!state.stoppedByAutoheal[containerId]) return null
-    if (status && status.State && status.State.Status === 'running') {
-        delete state.stoppedByAutoheal[containerId]
-        return { handled: false, changed: true }
-    }
-    result.candidates.push({ module, coin, network, containerId })
-    if (!resumeStopped) {
-        result.escalated.push({ module, coin, network, containerId, attempts: state.restartCount[containerId] || 0 })
-        logger.warn(`autoheal: ${label} remains stopped after a restart failed or was interrupted; investigate or rerun with --resume-stopped`)
-        return { handled: true, changed: false }
-    }
-    if (dryRun) {
-        logger.info(`autoheal: DRY RUN, would retry starting ${label}`)
-        return { handled: true, changed: false }
-    }
-    try {
-        await startContainer(containerId)
-        delete state.stoppedByAutoheal[containerId]
-        state.restarts[containerId] = now
-        state.restartCount[containerId] = (state.restartCount[containerId] || 0) + 1
-        result.restarted.push({ module, coin, network, containerId })
-        logger.info(`autoheal: started ${label} after an earlier restart left it stopped`)
-        return { handled: true, changed: true }
-    } catch (err) {
-        result.failed.push({ module, coin, network, containerId, reason: String(err) })
-        logger.error(`autoheal: FAILED to start ${label} after an earlier restart left it stopped: ${err}`)
-        return { handled: true, changed: false }
     }
 }
 
@@ -319,13 +288,16 @@ function persistState(stateFile, state, modules) {
     for (const id of Object.keys(state.stoppedByAutoheal)) {
         if (!known.has(id)) delete state.stoppedByAutoheal[id]
     }
+    for (const id of Object.keys(state.resumeFailures)) {
+        if (!known.has(id)) delete state.resumeFailures[id]
+    }
     writeState(stateFile, state)
 }
 async function processAutohealRow(row, pass) {
     const { state, result, timing, dryRun, resumeStopped, now, wallStart, stateFile, readIndexerStatus } = pass
     const candidate = autohealCandidate(row)
     if (!candidate || !await inspectCandidate(candidate, result)) return false
-    const startRetry = await handleAutohealStopped(candidate, state, result, dryRun, resumeStopped, now)
+    const startRetry = await handleAutohealStopped(candidate, state, result, pass, startContainer)
     const startRetryChanged = !!(startRetry && startRetry.changed)
     if (startRetry && startRetry.handled) return startRetryChanged
     const stoppedStateChanged = skipNonRunning(candidate, state, result)
@@ -356,6 +328,8 @@ async function runAutoheal({ dryRun = false, resumeStopped = false, now = Date.n
     const timing = autohealTiming()
     const stateFile = getStateFilePath()
     const state = readState(stateFile)
+    if (!state.resumeFailures || typeof state.resumeFailures !== 'object') state.resumeFailures = {}
+    const stoppedPolicy = stoppedContainerPolicy()
     const result = { candidates: [], restarted: [], failed: [], skipped: [], escalated: [], inspectErrors: [] }
     // Set whenever an episode-onset or attempt-count entry is recorded or cleared,
     // so the pass persists it even when nothing was restarted. Without this the
@@ -372,7 +346,8 @@ async function runAutoheal({ dryRun = false, resumeStopped = false, now = Date.n
     for (const row of modules) {
         try {
             const changed = await processAutohealRow(row, {
-                state, result, timing, dryRun, resumeStopped, now, wallStart, stateFile, readIndexerStatus
+                state, result, timing, dryRun, resumeStopped, now, wallStart, stateFile, readIndexerStatus,
+                stoppedPolicy
             })
             if (changed) onsetChanged = true
         } catch (err) {

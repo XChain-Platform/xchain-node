@@ -39,6 +39,13 @@ printf 'xchain-argv:' >> "$CALL_LOG"
 printf '<%s>' "$@" >> "$CALL_LOG"
 printf '\n' >> "$CALL_LOG"
 if [ "$1" != "db-root-run" ]; then exit 64; fi
+if [ "$2" = "--expect-container" ]; then
+  if [ "$3" != "\${FAKE_CLI_DB_CONTAINER:-fake-db}" ]; then
+    echo "db-root-run failed: container mismatch" >&2
+    exit 65
+  fi
+  shift 2
+fi
 if [ "$2" = "query" ]; then
   input="$(cat)"
   printf 'xchain-stdin:%s\n' "$input" >> "$CALL_LOG"
@@ -102,6 +109,7 @@ function run(mode, { env = {}, seed } = {}) {
       HOME: t.dir,
       FAKE_MODE: mode,
       CALL_LOG: t.callLog,
+      FAKE_CLI_DB_CONTAINER: 'fake-db',
       XCHAIN_DB_CONTAINER: 'fake-db',
       XCHAIN_BACKUP_STAGE: t.stage,
       XCHAIN_BACKUP_HOST: 'x@backup.invalid',
@@ -122,8 +130,8 @@ function registerResolverTests() {
     expect(r.status).to.equal(0)
     expect(r.stdout).to.contain('db mode: container (resolver)')
     expect(files.filter(f => f.endsWith('.sql.gz'))).to.have.length(2)
-    expect(calls).to.include('xchain-argv:<db-root-run><dump><XChain_A>')
-    expect(calls).to.include('xchain-argv:<db-root-run><dump><XChain_B>')
+    expect(calls).to.include('xchain-argv:<db-root-run><--expect-container><fake-db><dump><XChain_A>')
+    expect(calls).to.include('xchain-argv:<db-root-run><--expect-container><fake-db><dump><XChain_B>')
     expect(calls).to.include("xchain-stdin:SHOW DATABASES LIKE 'XChain\\_%'")
     expect(calls.match(/^xchain-argv:.*$/gm).join('\n')).to.not.include('SHOW DATABASES')
   })
@@ -141,6 +149,15 @@ function registerResolverTests() {
     expect(r.status).to.not.equal(0)
     expect(r.stderr).to.include('backup FAILED: could not list XChain_* databases')
     expect(files).to.have.length(0)
+  })
+
+  it('fails before staging or shipping when the resolver owns another container', function () {
+    const { r, files, calls } = run('resolver', { env: { XCHAIN_DB_CONTAINER: 'other-db' } })
+    expect(r.status).to.not.equal(0)
+    expect(r.stderr).to.include('container mismatch')
+    expect(r.stderr).to.include('backup FAILED: could not list XChain_* databases')
+    expect(files).to.have.length(0)
+    expect(calls).to.not.match(/^(?:rsync|ssh):/m)
   })
 }
 

@@ -44,7 +44,9 @@ function defineStateFileReadTests() {
 
     it('reads a missing state file as empty without a warning', () => {
         const state = restartState.readState(file)
-        expect(state).to.deep.equal({ restarts: {}, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: {} })
+        expect(state).to.deep.equal({
+            restarts: {}, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: {}, resumeFailures: {}
+        })
         expect(warn.called).to.equal(false)
     })
 
@@ -82,11 +84,26 @@ function defineStateFileReadTests() {
     })
 
     it('reads an intact state file back without a warning or an aside copy', () => {
-        const saved = { restarts: { abc: 5 }, unhealthySince: { abc: 4 }, restartCount: { abc: 2 }, stoppedByAutoheal: { abc: true } }
+        const saved = {
+            restarts: { abc: 5 }, unhealthySince: { abc: 4 }, restartCount: { abc: 2 },
+            stoppedByAutoheal: { abc: true }, resumeFailures: { abc: { count: 1, lastAttemptMs: 3 } }
+        }
         fs.writeFileSync(file, JSON.stringify(saved))
         expect(restartState.readState(file)).to.deep.equal(saved)
         expect(warn.called).to.equal(false)
         expect(asideFiles()).to.have.length(0)
+    })
+}
+
+function defineOlderStateFileTests() {
+    it('adds the stopped-container resume map when reading an older state file', () => {
+        const saved = {
+            restarts: { abc: 5 }, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: { abc: true }
+        }
+        fs.writeFileSync(file, JSON.stringify(saved))
+
+        expect(restartState.readState(file).resumeFailures).to.deep.equal({})
+        expect(warn.called).to.equal(false)
     })
 }
 
@@ -96,7 +113,9 @@ function defineStateFileWriteTests() {
         const write = sinon.spy(fs, 'writeFileSync')
         const rename = sinon.spy(fs, 'renameSync')
 
-        restartState.writeState(file, { restarts: { abc: 9 }, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: {} })
+        restartState.writeState(file, {
+            restarts: { abc: 9 }, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: {}, resumeFailures: {}
+        })
 
         expect(write.args.map(a => a[0])).to.not.include(file)
         expect(rename.calledOnce).to.equal(true)
@@ -121,6 +140,7 @@ function defineStateFileIntegrityTests() {
     beforeEach(prepareStateFileTest)
     afterEach(cleanUpStateFileTest)
     defineStateFileReadTests()
+    defineOlderStateFileTests()
     defineStateFileWriteTests()
 }
 

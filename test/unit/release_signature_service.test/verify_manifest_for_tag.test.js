@@ -143,9 +143,15 @@ describe('ReleaseSignatureService', () => {
         })
 
         it('REFUSES when the asset fetch itself fails', async () => {
-            await verify(() => Promise.reject(new Error('network down')))
+            const original = new Error('network down')
+            await verify(() => Promise.reject(original))
                 .then(() => { throw new Error('should have refused') },
-                      err => expect(err.message).to.match(/Could not fetch the signed digest files.*network down/))
+                      err => {
+                          expect(err).to.not.be.instanceOf(svc.ReleaseIntegrityError)
+                          expect(err.message).to.match(/Could not fetch the signed digest files.*network down/)
+                          expect(err.message).to.not.match(/XCHAIN_NODE_REQUIRE_SIGNED_RELEASE/)
+                          expect(err.cause).to.equal(original)
+                      })
         })
 
         it('names the opt-out in every refusal, so the airgapped path is discoverable', async () => {
@@ -153,6 +159,25 @@ describe('ReleaseSignatureService', () => {
                 .then(() => { throw new Error('should have refused') },
                       err => expect(err.message).to.match(/XCHAIN_NODE_REQUIRE_SIGNED_RELEASE=0/))
         })
+    })
+})
+
+describe('ReleaseSignatureService transport opt-out', () => {
+    afterEach(() => { delete process.env.XCHAIN_NODE_REQUIRE_SIGNED_RELEASE })
+
+    it('keeps failed asset downloads on the explicit opt-out path', async () => {
+        process.env.XCHAIN_NODE_REQUIRE_SIGNED_RELEASE = '0'
+        const warnings = []
+        const result = await svc.verifyManifestForTag({
+            tag: 'v0.9.0',
+            manifestBytes,
+            fetchAsset: () => Promise.reject(new Error('network down')),
+            logger: { log() {}, warn: msg => warnings.push(msg) }
+        })
+
+        expect(result).to.include({ verified: false })
+        expect(warnings).to.have.length(1)
+        expect(warnings[0]).to.match(/WITHOUT release signature verification.*network down/)
     })
 })
 

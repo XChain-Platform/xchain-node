@@ -15,6 +15,8 @@
  * The `reset` command: per-chain service resets and hub-checkpoints
  ********************************************************************/
 
+const { parseMirrorChains } = require('./reset_hub_checkpoint_targets')
+
 async function runReset(service, chain, network, options, deps, resetHubCheckpoints) {
     if (options && options.check && !options.dbContainer) {
         process.stderr.write('reset: --check needs --db-container\n')
@@ -27,7 +29,8 @@ async function runReset(service, chain, network, options, deps, resetHubCheckpoi
         ['mirrorChains', '--mirror-chains']
     ]
     for (const [key, flag] of hubOnlyFlags) {
-        if (options && options[key] && service !== 'hub-checkpoints') {
+        const present = options && (key === 'mirrorChains' ? options[key] !== undefined : options[key])
+        if (present && service !== 'hub-checkpoints') {
             process.stderr.write(`reset: ${flag} applies to hub-checkpoints only\n`)
             return process.exit(1)
         }
@@ -43,7 +46,15 @@ async function runReset(service, chain, network, options, deps, resetHubCheckpoi
         }
         const resetOptions = { withCapabilities: !!(options && options.withCapabilities) }
         if (options && options.withValidatorState) resetOptions.withValidatorState = true
-        if (options && options.mirrorChains) resetOptions.mirrorChains = options.mirrorChains
+        if (options && options.mirrorChains !== undefined) {
+            try {
+                parseMirrorChains(options.mirrorChains)
+            } catch (err) {
+                process.stderr.write(`reset: ${err.message}\n`)
+                return process.exit(1)
+            }
+            resetOptions.mirrorChains = options.mirrorChains
+        }
         if (options && options.dryRun) resetOptions.dryRun = true
         const completed = await resetHubCheckpoints(
             !!(options && options.yes), deps.hubCheckpointDependencies, resetOptions

@@ -107,6 +107,7 @@ describe('BootstrapService', function () {
             expect(stagedPath).to.include('.verified-')
             expect(stagedPath).to.not.equal(DECODER_ARCHIVE)
             expect(stubs.nodeTipGuard.assessNodeTipForRestore.firstCall.args[0].archivePath).to.equal(stagedPath)
+            expect(stubs.nodeTipGuard.assessNodeTipForRestore.firstCall.args[0].archiveMeta.height).to.equal(100)
             const tarCalls = stubs.execFile.getCalls().filter(call => call.args[0] === 'tar')
             expect(tarCalls).to.not.be.empty
             expect(tarCalls.every(call => call.args[1].includes(stagedPath))).to.equal(true)

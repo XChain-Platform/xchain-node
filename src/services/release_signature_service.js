@@ -205,7 +205,9 @@ async function verifyManifestForTag({
     try {
         [sums, sig] = await Promise.all([fetchAsset(SUMS_ASSET), fetchAsset(SIG_ASSET)])
     } catch (err) {
-        return refuse(`Could not fetch the signed digest files for ${tag} (${err.message}).`)
+        const message = `Could not fetch the signed digest files for ${tag} (${err.message}).`
+        if (disabled) return refuse(message)
+        throw new Error(message, { cause: err })
     }
 
     if (!sums || !sig) {
