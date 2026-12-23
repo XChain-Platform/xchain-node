@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-12-22
+
+### Changed
+
+- Carry decoder 1.0.11, which polls the mempool every five seconds.
+
+## [1.0.10] - 2026-12-22
+
+### Changed
+
+- Carry the 1.0.10 components with earlier mainnet anchor row-root activation heights.
+
+## [1.0.9] - 2026-12-21
+
+### Added
+
+- Regtest rails arm row-root anchors.
+
+### Changed
+
+- Mainnet validator seeds default to each validator's published port.
+
 ## [1.0.8] - 2026-12-20
 
 ### Changed
