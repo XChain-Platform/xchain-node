@@ -11,7 +11,8 @@
 // contact legal@dankest.llc.
 
 const { sinon, expect, VALID_CONTAINER_ID, makeStubs, loadDatabaseService } = require('../helpers/harness')
-const { resolveBufferPoolSize, DEFAULT_BUFFER_POOL_SIZE } = require('../../../../src/services/database_service/buffer_pool_size')
+const os = require('os')
+const { resolveBufferPoolSize, defaultBufferPoolSize } = require('../../../../src/services/database_service/buffer_pool_size')
 
 // The mysqld args buildDatabaseModule hands `docker run` for a given env value
 // (undefined leaves the variable unset).
@@ -35,10 +36,19 @@ async function runArgsWithPoolEnv(value) {
 }
 
 describe('resolveBufferPoolSize()', function () {
-    it('defaults to 1G when the variable is unset or blank', function () {
+    const GIB = 1024 ** 3
+
+    it('defaults to a quarter of RAM, at least 1G and at most 16G', function () {
+        const cases = [[0.5, '1G'], [4, '1G'], [8, '2G'], [15.9, '3G'], [32, '8G'], [64, '16G'], [256, '16G'], [NaN, '1G'], [undefined, '1G']]
+        for (const [gib, want] of cases) {
+            const total = gib === undefined ? undefined : gib * GIB
+            expect(defaultBufferPoolSize(total === undefined ? NaN : total), String(gib)).to.equal(want)
+        }
+    })
+
+    it('uses that default when the variable is unset or blank, without a warning', function () {
         const warn = sinon.spy()
-        expect(DEFAULT_BUFFER_POOL_SIZE).to.equal('1G')
-        for (const raw of [undefined, null, '', '   ']) expect(resolveBufferPoolSize(raw, warn)).to.equal('1G')
+        for (const raw of [undefined, null, '', '   ']) expect(resolveBufferPoolSize(raw, warn, 32 * GIB)).to.equal('8G')
         expect(warn.called).to.be.false
     })
 
@@ -53,7 +63,7 @@ describe('resolveBufferPoolSize()', function () {
     it('falls back to the default with a warning naming the bad value', function () {
         for (const raw of ['16GB', '1.5G', 'big', '-1G', '16g', '1G;--evil', 'G']) {
             const warn = sinon.spy()
-            expect(resolveBufferPoolSize(raw, warn), raw).to.equal('1G')
+            expect(resolveBufferPoolSize(raw, warn, 8 * GIB), raw).to.equal('2G')
             expect(warn.calledOnce, raw).to.be.true
             expect(warn.firstCall.args[0]).to.include(raw.trim())
         }
@@ -61,21 +71,22 @@ describe('resolveBufferPoolSize()', function () {
 })
 
 describe('DatabaseService buffer pool argument', function () {
-    it('passes --innodb-buffer-pool-size=1G after the image when the variable is unset', async function () {
+    it('passes the RAM-derived --innodb-buffer-pool-size after the image when the variable is unset', async function () {
         const runArgs = await runArgsWithPoolEnv(undefined)
-        expect(runArgs.indexOf('--innodb-buffer-pool-size=1G')).to.be.greaterThan(runArgs.indexOf('xchain-node-database'))
+        const want = '--innodb-buffer-pool-size=' + defaultBufferPoolSize(os.totalmem())
+        expect(runArgs.indexOf(want)).to.be.greaterThan(runArgs.indexOf('xchain-node-database'))
         expect(runArgs.filter(a => String(a).startsWith('--innodb-buffer-pool-size'))).to.have.lengthOf(1)
     })
 
     it('passes the operator value when it is valid', async function () {
         const runArgs = await runArgsWithPoolEnv('512M')
         expect(runArgs).to.include('--innodb-buffer-pool-size=512M')
-        expect(runArgs).to.not.include('--innodb-buffer-pool-size=1G')
+        expect(runArgs.filter(a => String(a).startsWith('--innodb-buffer-pool-size'))).to.have.lengthOf(1)
     })
 
     it('passes the default when the value is malformed', async function () {
         const runArgs = await runArgsWithPoolEnv('lots')
-        expect(runArgs).to.include('--innodb-buffer-pool-size=1G')
+        expect(runArgs).to.include('--innodb-buffer-pool-size=' + defaultBufferPoolSize(os.totalmem()))
         expect(runArgs.some(a => String(a).includes('lots'))).to.be.false
     })
 

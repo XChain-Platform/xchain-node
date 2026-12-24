@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Sized the bundled MariaDB InnoDB buffer pool at a quarter of host RAM, between 1G and 16G, unless `XCHAIN_NODE_DB_BUFFER_POOL_SIZE` is set.
+
 ## [1.0.12] - 2026-12-23
 
 ### Changed
