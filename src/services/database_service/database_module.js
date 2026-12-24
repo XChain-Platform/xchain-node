@@ -41,7 +41,7 @@ let {
     hasCredentials, loadCredentials, saveCredentials
 } = require('../credentials_service')
 
-let { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, getDatabaseContainerId, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, waitForFirstBoot } = require('./container_access')
+let { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, getDatabaseContainerId, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, waitForDatabaseServer, waitForFirstBoot } = require('./container_access')
 let { getExternalDbConfig, verifyExternalDatabase, assertBundledModeAllowed } = require('./external_db')
 let { askMariadbRootPassword, executeNativeMariaDbCommand, executeDockerMariaDbCommand } = require('./mariadb_exec')
 let { dbDatadirState, confirmPersistedDatadirRootPassword } = require('./persisted_datadir')
@@ -329,6 +329,10 @@ async function ensureDockerXchainNodeAccess(existing) {
     const containerId = await getDatabaseContainerId()
     if (!containerId) {
         throw new Error("MariaDB container not found; install it before requesting access")
+    }
+    if (!(await waitForDatabaseServer())) {
+        const containerName = getDockerContainerImageName(DB_MODULE_NAME, '', '')
+        throw new Error(`MariaDB container is running but its server did not accept connections; check \`docker logs ${containerName}\` and re-run`)
     }
 
     if (existing) {

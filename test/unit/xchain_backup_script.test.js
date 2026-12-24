@@ -12,7 +12,11 @@ const { expect } = require('chai')
 const SCRIPT = path.join(__dirname, '..', '..', 'scripts', 'xchain-backup.sh')
 
 const DOCKER_STUB = `#!/usr/bin/env bash
-if [ "$1" = "inspect" ]; then echo true; exit 0; fi
+if [ "$1" = "inspect" ]; then
+  if [ "$FAKE_MODE" = "inspectdenied" ]; then echo 'permission denied' >&2; exit 1; fi
+  if [ "$FAKE_MODE" = "stopped" ]; then echo false; exit 0; fi
+  echo true; exit 0
+fi
 if [ "$1" = "exec" ]; then
   cmd="$5"
   if [[ "$cmd" = *MYSQL_ROOT_PASSWORD* ]] && [[ "$cmd" != *mariadb* ]]; then
@@ -162,6 +166,24 @@ function registerResolverTests() {
 }
 
 describe('xchain-backup.sh fail-closed', function () {
+  it('does not fall through to native mode when inspect is denied', function () {
+    const { r, calls } = run('inspectdenied')
+    expect(r.status).to.not.equal(0)
+    expect(r.stderr).to.include('backup FAILED')
+    expect(r.stderr).to.include('permission denied')
+    expect(calls).to.not.match(/^(?:rsync|ssh):/m)
+  })
+
+  it('fails when the configured database container is stopped', function () {
+    const { r, calls } = run('stopped')
+    expect(r.status).to.not.equal(0)
+    expect(r.stderr).to.include('backup FAILED')
+    expect(r.stderr).to.include('false')
+    expect(calls).to.not.match(/^(?:rsync|ssh):/m)
+  })
+})
+
+describe('xchain-backup.sh fail-closed behaviors', function () {
   it('exits non-zero and names the listing failure when root cannot log in', function () {
     const { r, files } = run('denied')
     expect(r.status).to.not.equal(0)

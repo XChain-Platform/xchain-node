@@ -216,10 +216,10 @@ async function stopResetModules(context) {
     // Abort before any wipe when a target will not stop, and put back whatever was already stopped. The bare catch this replaced swallowed EVERY stopContainer rejection as "not installed", so a
     // daemon that failed to stop kept reading and writing the store while the wipes below deleted it (uuid:9c88cfe6). Only a "no such container" miss is still a legitimate skip; the registry miss is
     // already handled by the null check.
-    const stoppedModules = []
+    const stoppedModules = [], stoppedTargets = []
     // Refuse the whole reset, put back whatever this run stopped, and report it. Only reachable while nothing has been wiped yet, which is why it may still promise that no data was touched.
     const abortBeforeAnyWipe = async (reason) => {
-        const restartFailures = await restartStoppedModules(stoppedModules, coin, network, context.findContainer)
+        const restartFailures = await restartStoppedModules(stoppedTargets, coin, network, context.findContainer)
         console.log(`Aborted: ${reason}. No data was touched.`)
         if (stoppedModules.length > 0) {
             console.log(`  Restarted ${stoppedModules.length - restartFailures.length} of `
@@ -246,13 +246,13 @@ async function stopResetModules(context) {
         try {
             // With each service's budget, so a decoder or tracker drain finishes; a rejection still reaches the catch below.
             await stopModuleContainer(stopContainer, module, coin, network, containerId, undefined, getContainerStopSettings)
-            stoppedModules.push(module)
+            stoppedModules.push(module); stoppedTargets.push({ module, containerId })
         } catch (err) {
             if (isNoSuchContainerError(err)) continue
             return await abortBeforeAnyWipe(`${module} failed to stop (${failureReason(err)})`)
         }
     }
-    return classifyResetVolume({ ...context, stoppedModules, abortBeforeAnyWipe })
+    return classifyResetVolume({ ...context, stoppedModules, stoppedTargets, abortBeforeAnyWipe })
 }
 
 async function classifyResetVolume(context) {

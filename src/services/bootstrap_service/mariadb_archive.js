@@ -36,7 +36,8 @@ let {
     assertBootstrapSourceHealthy,
     BootstrapSourceUnhealthyError,
     gateSkipped,
-    pendingSyncHaltReason
+    pendingSyncHaltReason,
+    pendingRewindReason
 } = require('../bootstrap_health_gate')
 let { buildBootstrapMeta, writeBootstrapMeta } = require('../bootstrap_archive_meta')
 const { dockerMariadbArgs, mariadbEnv } = require('../../utils/docker_mariadb')
@@ -60,7 +61,8 @@ function configureDependencies(dependencies) {
         assertBootstrapSourceHealthy,
         BootstrapSourceUnhealthyError,
         gateSkipped,
-        pendingSyncHaltReason
+        pendingSyncHaltReason,
+        pendingRewindReason
     } = dependencies.bootstrapHealthGate)
     ;({ buildBootstrapMeta, writeBootstrapMeta } = dependencies.archiveMeta)
     ;({ maybeSignBootstrap, computeSha256 } = dependencies.archiveSigning)
@@ -224,6 +226,8 @@ function assertCapturedDumpHealthy(coin, network, module, { dbName, workDir }, v
     const reasons = []
     if (verdict.pendingHalt > 0)
         reasons.push(pendingSyncHaltReason('the captured dump'))
+    if (verdict.pendingRewind > 0)
+        reasons.push(pendingRewindReason('the captured dump'))
     if (verdict.rollbackGuardInvalid > 0)
         reasons.push('the captured dump carries an invalid xchain-sync rollback_guard row in sync_state. ' +
             'xchain-sync halts on this row at startup; clear the halt through xchain-sync, then re-run the publish.')

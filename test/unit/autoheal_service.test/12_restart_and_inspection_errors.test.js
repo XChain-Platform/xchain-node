@@ -228,6 +228,7 @@ describe('AutohealService', () => {
     })
 
     it('backs off failed policy resumes and stops at the retry limit', async () => {
+        const nowStub = sinon.stub(Date, 'now').returns(NOW)
         process.env.XCHAIN_NODE_AUTOHEAL_STOPPED_POLICY = 'resume'
         process.env.XCHAIN_NODE_AUTOHEAL_COOLDOWN_MS = '1000'
         h.stubs.db.getAllModuleContainers.resolves([registryRow('xchain-indexer', 'policy-limit')])
@@ -244,11 +245,32 @@ describe('AutohealService', () => {
         const limited = await h.service.runAutoheal({ now: NOW + 3000 })
         const afterLimit = await h.service.runAutoheal({ now: NOW + 10000 })
         const state = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'autoheal-state.json'), 'utf8'))
+        nowStub.restore()
 
         expect(held.skipped[0].reason).to.equal('inside stopped-container resume backoff')
         expect(h.stubs.startContainer.callCount).to.equal(3)
         expect(limited.escalated[0]).to.include({ containerId: 'policy-limit', attempts: 3 })
         expect(afterLimit.escalated[0]).to.include({ containerId: 'policy-limit', attempts: 3 })
         expect(state.resumeFailures['policy-limit']).to.deep.equal({ count: 3, lastAttemptMs: NOW + 3000 })
+    })
+})
+
+describe('AutohealService stopped-container completion stamp', () => {
+    const h = restartErrorHarness()
+
+    it('stamps a stopped-container resume when its start finishes', async () => {
+        process.env.XCHAIN_NODE_AUTOHEAL_STOPPED_POLICY = 'resume'
+        let wallClock = 5000
+        const nowStub = sinon.stub(Date, 'now').callsFake(() => wallClock)
+        h.stubs.db.getAllModuleContainers.resolves([registryRow('xchain-indexer', 'slow-resume')])
+        h.stubs.getStatusFromContainer.resolves(inspectStatus('unhealthy', [], 'exited'))
+        h.stubs.startContainer.callsFake(async () => { wallClock += 2500 })
+        fs.writeFileSync(path.join(h.stateDir, 'autoheal-state.json'), JSON.stringify({
+            restarts: {}, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: { 'slow-resume': true }
+        }))
+        await h.service.runAutoheal({ now: NOW })
+        nowStub.restore()
+        const state = JSON.parse(fs.readFileSync(path.join(h.stateDir, 'autoheal-state.json'), 'utf8'))
+        expect(state.restarts['slow-resume']).to.equal(NOW + 2500)
     })
 })

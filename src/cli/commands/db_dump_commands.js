@@ -10,6 +10,7 @@
 const { execFile, spawn } = require('child_process')
 const { promisify } = require('util')
 const database = require('../../services/database_service')
+const config = require('../../config')
 const { dockerMariadbArgs, mariadbEnv } = require('../../utils/docker_mariadb')
 const { redactSecrets } = require('../../utils/helpers')
 const execFileAsync = promisify(execFile)
@@ -33,6 +34,7 @@ function commandDependencies(overrides = {}) {
         dockerMariadbArgs,
         mariadbEnv,
         redactSecrets,
+        config,
         ...overrides
     }
 }
@@ -56,6 +58,9 @@ function childExitCode(child) {
 async function runDbRootCommand(mode, databaseName, injected = {}, options = {}) {
     const deps = commandDependencies(injected)
     assertDumpArguments(mode, databaseName)
+    if (deps.config.EXTERNAL_DB) {
+        throw new Error('db-root-run is not supported with an external database')
+    }
     if (options.expectContainer && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(options.expectContainer)) {
         throw new Error('unsafe expected container name')
     }

@@ -117,10 +117,11 @@ async function countCheckpointRows(groups, deps) {
     return counts
 }
 
-function createExternalDefaults(backupPath, deps) {
+function createExternalDefaults(backupPath, deps, onCreated) {
     if (!deps.EXTERNAL_DB) return null
     const defaultsPath = backupPath + '.defaults-extra'
     deps.fs.writeFileSync(defaultsPath, externalDefaultsText(deps.externalDb), { flag: 'wx', mode: 0o600 })
+    onCreated(defaultsPath)
     deps.fs.chmodSync(defaultsPath, 0o600)
     if ((deps.fs.statSync(defaultsPath).mode & 0o777) !== 0o600) {
         throw new Error('reset hub-checkpoints: external dump credential file is not mode 0600')
@@ -192,7 +193,7 @@ async function writeCheckpointBackup(stacks, tables, deps) {
     const backupPath = await allocateBackupFile(deps)
     let defaultsPath = null
     try {
-        defaultsPath = createExternalDefaults(backupPath, deps)
+        createExternalDefaults(backupPath, deps, path => { defaultsPath = path })
         for (const group of groups) {
             await appendDatabaseDump(backupPath, group, defaultsPath, counts, deps)
         }

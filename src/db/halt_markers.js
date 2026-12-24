@@ -61,6 +61,11 @@ function pendingSyncHaltCountSql(name) {
         `AND CHAR_LENGTH(COALESCE(state_value, '')) > 0;`
 }
 
+function pendingRewindCountSql(name) {
+    return `SELECT COUNT(*) FROM \`${name}\`.sync_state WHERE state_key LIKE 'pending_rewind:%' ` +
+        `AND CHAR_LENGTH(COALESCE(state_value, '')) > 0;`
+}
+
 /**
  * Saved rollback guards, encoded for the caller to judge with xchain-sync's
  * loadRollbackGuardState rule. LEFT avoids treating '_' as a wildcard. Every token ends in
@@ -115,6 +120,7 @@ module.exports = {
     reorgHaltHistorySql,
     liveSyncHaltCountSql,
     pendingSyncHaltCountSql,
+    pendingRewindCountSql,
     rollbackGuardStateSql,
     eventsWatermarkSql,
     syncHaltWatermarkSql,

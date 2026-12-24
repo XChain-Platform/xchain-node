@@ -14,6 +14,7 @@ const expectedExports = [
     'reorgHaltHistorySql',
     'liveSyncHaltCountSql',
     'pendingSyncHaltCountSql',
+    'pendingRewindCountSql',
     'rollbackGuardStateSql',
     'eventsWatermarkSql',
     'syncHaltWatermarkSql',
@@ -62,6 +63,12 @@ describe('halt marker exports and live SQL builders', () => {
         expect(sql).to.include("state_key LIKE 'halt_pending:%'")
         expect(sql).to.include('CHAR_LENGTH(COALESCE(state_value')
         expect(sql).to.match(/;$/)
+    })
+
+    it('builds the pending rewind query over sync_state', () => {
+        const sql = haltMarkers.pendingRewindCountSql('xchain_btc')
+        expect(sql).to.include("state_key LIKE 'pending_rewind:%'")
+        expect(sql).to.include("CHAR_LENGTH(COALESCE(state_value, '')) > 0")
     })
 })
 

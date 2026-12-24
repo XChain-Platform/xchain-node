@@ -69,6 +69,31 @@ describe('BootstrapService', function () {
     })
 })
 
+describe('BootstrapService tracker restore destination errors', function () {
+    beforeEach(saveRequireSignedBootstrapSetting)
+    afterEach(restoreRequireSignedBootstrapSetting)
+    it('rejects an EPIPE from tar stdin and restarts the untouched tracker', async function () {
+        const stubs = makeStubs()
+        const archivePath = '/data/bitcoin/mainnet/xchain-utxo-tracker/bootstrap/data.tar.gz'
+        stubVerifiedInner(stubs, { archivePath, innerName: 'data.tar.gz', checksumName: 'data.sha256', initiallyPresent: true })
+        stubs.databaseService.ensureDatabasePool.resolves()
+        stubs.db.getModuleContainer.resolves(FAKE_CONTAINER_ID)
+        stubs.fs.promises.stat.resolves({ size: 512 })
+        const tarProc = makeSpawnProc()
+        stubs.spawn = sinon.stub().callsFake(() => {
+            setImmediate(() => tarProc.stdin.emit('error', Object.assign(new Error('broken pipe'), { code: 'EPIPE' })))
+            return tarProc
+        })
+        let failure
+        try {
+            await loadBootstrapService(stubs).restoreBootstrap(
+                COIN, NETWORK, XChainService.XCHAIN_UTXO_TRACKER, 'data.tar.gz')
+        } catch (err) { failure = err }
+        expect(failure.code).to.equal('EPIPE')
+        expect(stubs.dockerService.startContainer.calledOnceWithExactly(FAKE_CONTAINER_ID)).to.equal(true)
+    })
+})
+
 describe('BootstrapService', function () {
     beforeEach(saveRequireSignedBootstrapSetting)
     afterEach(restoreRequireSignedBootstrapSetting)

@@ -355,8 +355,7 @@ async function recreateMariaDatabase({ dbContainerId, dbName, externalCfg, rootP
 // Streams the verified dump into the recreated database; returns the progress
 // bar for the caller to close once the import has exited clean.
 async function importMariaDump({ dbContainerId, dbName, externalCfg, innerArchiveFd, innerArchiveSize, rootPassword }) {
-    const totalBytes = innerArchiveSize
-    const progress   = startProgress(`Restoring ${dbName}...`, totalBytes)
+    const totalBytes = innerArchiveSize, progress = startProgress(`Restoring ${dbName}...`, innerArchiveSize)
 
     await new Promise((resolve, reject) => {
         const readStream  = fs.createReadStream(null, {
@@ -368,6 +367,8 @@ async function importMariaDump({ dbContainerId, dbName, externalCfg, innerArchiv
         // For external (native) MariaDB, invoke the mariadb CLI directly
         // over TCP. The password travels via MYSQL_PWD env only, never argv.
         let mysqlProc
+        let settled = false
+        const fail = (err) => { if (!settled) { settled = true; reject(err) } }
         if (EXTERNAL_DB) {
             mysqlProc = spawn('mariadb',
                 ['-h', externalCfg.host, '-P', String(externalCfg.port),
@@ -381,10 +382,9 @@ async function importMariaDump({ dbContainerId, dbName, externalCfg, innerArchiv
         counter.on('data', chunk => progress.update(chunk.length))
         readStream.pipe(counter).pipe(gunzip).pipe(mysqlProc.stdin)
 
-        readStream.on('error',  err => reject(err))
-        gunzip.on('error',      err => reject(err))
-        mysqlProc.on('error',   err => reject(err))
+        for (const source of [readStream, gunzip, mysqlProc, mysqlProc.stdin]) source.on('error', fail)
         mysqlProc.on('close', code => {
+            if (settled) return; settled = true
             if (code === 0) resolve()
             else reject(new Error(`mariadb restore exited with code ${code}`))
         })

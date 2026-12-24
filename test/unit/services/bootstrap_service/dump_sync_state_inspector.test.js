@@ -39,7 +39,7 @@ async function inspect(input, oneByte = false) {
 describe('dump sync_state inspector', function () {
     it('accepts a dump without sync_state and clean optional values', async function () {
         expect(await inspect('CREATE TABLE `blocks` (`id` int);\n')).to.deep.equal({
-            pendingHalt: 0, rollbackGuardInvalid: 0, unreadable: []
+            pendingHalt: 0, pendingRewind: 0, rollbackGuardInvalid: 0, unreadable: []
         })
         const rows = "INSERT INTO `sync_state` VALUES " +
             "('other','caf\\'é\\\\path\\nline','2026-11-19 00:00:00')," +
@@ -48,7 +48,7 @@ describe('dump sync_state inspector', function () {
             "('rollback_guard:decoder','{\\\"peak\\\":5,\\\"low\\\":3}',NULL)," +
             "('rollback_guard:indexer',NULL,NULL);\n"
         expect(await inspect(CREATE + rows)).to.deep.equal({
-            pendingHalt: 0, rollbackGuardInvalid: 0, unreadable: []
+            pendingHalt: 0, pendingRewind: 0, rollbackGuardInvalid: 0, unreadable: []
         })
     })
 
@@ -58,7 +58,7 @@ describe('dump sync_state inspector', function () {
             "('HALT_PENDING:indexer','x',NULL);\n" +
             "INSERT INTO `sync_state` VALUES ('rollback_guard:decoder','not json',NULL);\n"
         expect(await inspect(CREATE + rows)).to.deep.equal({
-            pendingHalt: 2, rollbackGuardInvalid: 1, unreadable: []
+            pendingHalt: 2, pendingRewind: 0, rollbackGuardInvalid: 1, unreadable: []
         })
     })
 
@@ -87,5 +87,17 @@ describe('dump sync_state inspector', function () {
         const verdict = await inspect(
             "INSERT INTO `sync_state` VALUES ('halt_pending:decoder','x',NULL);\n")
         expect(verdict.unreadable.join(' ')).to.match(/without a readable CREATE TABLE/)
+    })
+})
+
+describe('dump sync_state pending rewind inspector', function () {
+    it('counts non-empty pending rewind rows only', async function () {
+        const rows = "INSERT INTO `sync_state` VALUES " +
+            "('pending_rewind:indexer','{\\\"from\\\":10}',NULL)," +
+            "('PENDING_REWIND:decoder','',NULL)," +
+            "('pending_rewind:empty',NULL,NULL);\n"
+        expect(await inspect(CREATE + rows)).to.deep.equal({
+            pendingHalt: 0, pendingRewind: 1, rollbackGuardInvalid: 0, unreadable: []
+        })
     })
 })

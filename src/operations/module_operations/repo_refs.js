@@ -134,9 +134,11 @@ function failureReason(err) {
 async function restartStoppedModules(modules, coin, network,
     findContainer = (module, lookupCoin, lookupNetwork) => db.getModuleContainerStrict(module, lookupCoin, lookupNetwork)) {
     const failed = []
-    for (const module of modules) {
+    for (const target of modules) {
+        const module = typeof target === 'string' ? target : target.module
         try {
-            const containerId = await findContainer(module, coin, network)
+            const containerId = typeof target === 'string'
+                ? await findContainer(module, coin, network) : target.containerId
             if (!containerId) continue
             await startContainer(containerId)
         } catch {

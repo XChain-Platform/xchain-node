@@ -64,6 +64,7 @@ const {
     getStateFilePath,
     parsePositiveIntEnv,
     restartBackoffMs,
+    restartStampMs,
     readState,
     writeState,
     getUnhealthySinceMs,
@@ -260,7 +261,7 @@ async function restartEligibleCandidate(candidate, since, timing, state, result,
         // hits its kill budget (120s for a decoder) plus earlier restarts in the
         // same pass would otherwise shorten both windows. `now` may be injected,
         // so advance it by the real time the restart consumed.
-        state.restarts[containerId] = now + Math.max(0, Date.now() - wallStart)
+        state.restarts[containerId] = restartStampMs(now, wallStart)
         state.restartCount[containerId] = attempts + 1
         delete state.stoppedByAutoheal[containerId]
         result.restarted.push({ module, coin, network, containerId })

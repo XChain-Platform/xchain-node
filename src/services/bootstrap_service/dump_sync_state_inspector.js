@@ -105,7 +105,7 @@ class SyncStateInspector extends Writable {
             final: callback => this.finalize(callback)
         })
         this.byteLimit = byteLimit
-        this.verdict = { pendingHalt: 0, rollbackGuardInvalid: 0, unreadable: [] }
+        this.verdict = { pendingHalt: 0, pendingRewind: 0, rollbackGuardInvalid: 0, unreadable: [] }
         this.line = []
         this.mode = 'undecided'
         this.collectingCreate = false
@@ -149,6 +149,8 @@ class SyncStateInspector extends Writable {
                 const value = valueBytes === null ? null : decode(valueBytes)
                 if (key.startsWith('halt_pending:') && value !== null && value.length > 0)
                     this.verdict.pendingHalt++
+                if (key.startsWith('pending_rewind:') && value !== null && value.length > 0)
+                    this.verdict.pendingRewind++
                 if (key.startsWith('rollback_guard:') && value !== null && !isValidRollbackGuardState(value))
                     this.verdict.rollbackGuardInvalid++
             }
@@ -231,6 +233,7 @@ class SyncStateInspector extends Writable {
     getVerdict() {
         return {
             pendingHalt: this.verdict.pendingHalt,
+            pendingRewind: this.verdict.pendingRewind,
             rollbackGuardInvalid: this.verdict.rollbackGuardInvalid,
             unreadable: [...this.verdict.unreadable]
         }

@@ -75,6 +75,11 @@ function restartBackoffMs(attempts, cooldownMs, ceilingMs) {
     return Math.min(cooldownMs * Math.pow(2, attempts - 1), ceilingMs)
 }
 
+function restartStampMs(now, wallStart) {
+    if (!Number.isFinite(wallStart)) return now
+    return now + Math.max(0, Date.now() - wallStart)
+}
+
 const EMPTY_STATE = () => ({
     restarts: {}, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: {}, resumeFailures: {}
 })
@@ -233,6 +238,7 @@ module.exports = {
     getStateFilePath,
     parsePositiveIntEnv,
     restartBackoffMs,
+    restartStampMs,
     readState,
     writeState,
     getUnhealthySinceMs,

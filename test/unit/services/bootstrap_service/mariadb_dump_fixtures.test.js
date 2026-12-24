@@ -137,7 +137,7 @@ describe('real mariadb-dump fixtures', function () {
 
         it('counts a halt_pending row in the real 11.8 statement-per-line layout', async function () {
             expect(await syncState(fixture('decoder_halt_pending_11.8.sql')))
-                .to.deep.equal({ pendingHalt: 1, rollbackGuardInvalid: 0, unreadable: [] })
+                .to.deep.equal({ pendingHalt: 1, pendingRewind: 0, rollbackGuardInvalid: 0, unreadable: [] })
         })
 
         it('gives the same verdict for real bytes split at any chunk boundary', async function () {
