@@ -32,6 +32,7 @@ let { statusChanged }           = require('../status_service')
 const { createDatabaseContainerRunArgs } = require('./container_run_args')
 const { notRunningHint } = require('./not_running_hint')
 const { resolveBufferPoolSize } = require('./buffer_pool_size')
+const { assertNoUnfinishedResize } = require('./pool_resize/operation_journal')
 let config = require('../../config');
 let peers = require('../peer_services').bindPeerServices((file) => require(path.join('..', file)))
 let { getLogger } = require('../../observability/logger');
@@ -280,6 +281,7 @@ async function buildDatabaseModule(coin, network) {
     if (EXTERNAL_DB) return verifyExternalDatabase()
     const existingId = await checkIfDatabaseModuleExists(coin, network)
     if (!existingId) {
+        assertNoUnfinishedResize(config.XCHAIN_NODE_LOCK_DIR)
         assertBundledModeAllowed()
         return createDatabaseModule(coin, network)
     }

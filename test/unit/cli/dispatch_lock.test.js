@@ -38,6 +38,7 @@ function buildProgram(deps) {
         .option('--file <name>').action(deps.action)
     program.command('bootstrap-republish-clear').argument('<combo>')
         .requiredOption('--at <time>').action(deps.action)
+    program.command('db-pool-resize').requiredOption('--size <size>').action(deps.action)
     const validator = program.command('validator').action(deps.action)
     validator.command('init').option('--force').option('--force-wallets').action(deps.action)
     validator.command('stake').option('--broadcast').action(deps.action)
@@ -135,6 +136,13 @@ function registerDbRootRunDispatchTest() {
 }
 
 function registerBootstrapRepublishClearTest() {
+    it('db-pool-resize holds the mutating lock to exit without running preCheck', async function () {
+        const deps = await run(['db-pool-resize', '--size', '8G'])
+        expect(deps.acquireCommandLock.calledOnceWith({ command: 'db-pool-resize', waitMs: 0 })).to.be.true
+        expect(deps.preCheck.called).to.be.false
+        expect(deps.release.called).to.be.false
+    })
+
     it('bootstrap-republish-clear holds the reset lock without running preCheck', async function () {
         const deps = await run([
             'bootstrap-republish-clear', 'xchain-decoder:bitcoin:testnet',

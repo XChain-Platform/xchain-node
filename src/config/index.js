@@ -288,6 +288,7 @@ module.exports = {
     get XCHAIN_NODE_HUB_SIGNER_DIR() { return process.env.XCHAIN_NODE_HUB_SIGNER_DIR },
     get XCHAIN_NODE_LOCK_WAIT_MS() { return process.env.XCHAIN_NODE_LOCK_WAIT_MS },
     get XCHAIN_NODE_LOCK_DIR() { return process.env.XCHAIN_NODE_LOCK_DIR },
+    get XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS() { return process.env.XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS },
     get XCHAIN_NODE_MUTATING_LOCK_WAIT_MS() { return process.env.XCHAIN_NODE_MUTATING_LOCK_WAIT_MS },
     get XCHAIN_NODE_NO_BOOTSTRAP() { return process.env.XCHAIN_NODE_NO_BOOTSTRAP },
     get XCHAIN_NODE_NO_TELEMETRY() { return process.env.XCHAIN_NODE_NO_TELEMETRY || '' },
