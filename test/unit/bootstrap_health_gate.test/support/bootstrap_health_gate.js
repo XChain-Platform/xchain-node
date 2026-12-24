@@ -98,6 +98,7 @@ function makeRunner({
     syncHaltRows  = '0',
     // Live halt_pending copies in sync_state (xchain-sync's fallback when sync_halt fails).
     pendingSyncHaltRows = '0',
+    pendingRewindRows = '0',
     rollbackGuardRows = '0\t',
     inspectThrows = null,
     statusThrows  = null,
@@ -106,6 +107,7 @@ function makeRunner({
     // null, that database answers exactly as the gated one does; set it to express
     // the scenario the gate exists for and a single-database fake cannot reach:
     // decoder dirty, indexer clean. Accepts { tables, reorgHistory, syncHaltRows, pendingSyncHaltRows,
+    // pendingRewindRows,
     // rollbackGuardRows,
     // eventsWatermark, syncHaltWatermark, reorgHaltWindowRows, syncHaltWindowRows,
     // throws }.
@@ -139,7 +141,8 @@ function makeRunner({
         const pick = (key, fallback) => (up && up[key] !== undefined) ? up[key] : fallback
         if (/information_schema\.TABLES/.test(sql)) return { stdout: pick('tables', tables) }
         if (/rollback_guard/.test(sql)) return { stdout: pick('rollbackGuardRows', rollbackGuardRows) }
-        if (/`[^`]+`\.sync_state/.test(sql)) return { stdout: pick('pendingSyncHaltRows', pendingSyncHaltRows) }
+        if (/pending_rewind/.test(sql)) return { stdout: pick('pendingRewindRows', pendingRewindRows) }
+        if (/halt_pending/.test(sql)) return { stdout: pick('pendingSyncHaltRows', pendingSyncHaltRows) }
         // Watermark and dump-window queries first: both mention the table names the
         // live-marker branches below match on.
         if (/COALESCE\(MAX\(id\),0\) FROM `[^`]+`\.events/.test(sql)) return { stdout: pick('eventsWatermark', eventsWatermark) }

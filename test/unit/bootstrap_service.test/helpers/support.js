@@ -163,7 +163,8 @@ function makeBootstrapPolicyStubs() {
         }),
         BootstrapSourceUnhealthyError,
         gateSkipped: sinon.stub().returns(false),
-        pendingSyncHaltReason: where => `${where} carries an xchain-sync halt_pending copy in sync_state`
+        pendingSyncHaltReason: where => `${where} carries an xchain-sync halt_pending copy in sync_state`,
+        pendingRewindReason: where => `${where} carries an xchain-sync pending_rewind record in sync_state`
     }
 
     // The reindex -> forced-republish ledger. Stubbed so a create in these
@@ -335,6 +336,7 @@ function makeBootstrapOverrides(stubs, execFileCb) {
             BootstrapSourceUnhealthyError: stubs.healthGate.BootstrapSourceUnhealthyError,
             gateSkipped:                  stubs.healthGate.gateSkipped,
             pendingSyncHaltReason:        stubs.healthGate.pendingSyncHaltReason,
+            pendingRewindReason:          stubs.healthGate.pendingRewindReason,
             probeServiceStatus:           stubs.healthGate.probeServiceStatus,
             MODULE_API_PORT_KEY:          stubs.healthGate.MODULE_API_PORT_KEY
         },

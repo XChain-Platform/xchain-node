@@ -147,6 +147,29 @@ describe('BootstrapHealthGate', function () {
     })
 })
 
+describe('BootstrapHealthGate pending rewind markers', function () {
+    installEnvironmentHooks()
+
+    it('REFUSES a database whose sync_state carries a pending rewind', async function () {
+        const gate = loadGate()
+        const err = await refusal(callGate(gate, { runner: makeRunner({ pendingRewindRows: '1' }) }))
+        expect(err.message).to.match(/the database carries an unfinished xchain-sync rewind/)
+    })
+
+    it('REFUSES an indexer whose paired decoder database carries a pending rewind', async function () {
+        const gate = loadGate()
+        const runner = makeRunner({ decoder: { pendingRewindRows: '1' } })
+        const err = await refusal(callGate(gate, { module: XChainService.XCHAIN_INDEXER, runner }))
+        expect(err.message).to.match(/paired decoder database \S+ carries an unfinished xchain-sync rewind/)
+    })
+
+    it('REFUSES an unreadable pending rewind count', async function () {
+        const gate = loadGate()
+        const err = await refusal(callGate(gate, { runner: makeRunner({ pendingRewindRows: '1 row' }) }))
+        expect(err.message).to.match(/sync_state pending_rewind marker probe returned unreadable output/)
+    })
+})
+
 // The decoder reads a newest REORG_HALT_CLEARED row without an audited reason as a live
 // halt, so the gate judges that row's bytes with the decoder's own rule.
 describe('BootstrapHealthGate', function () {

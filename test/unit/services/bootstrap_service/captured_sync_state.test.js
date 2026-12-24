@@ -33,6 +33,11 @@ const CAPTURED_HALT = [
     ''
 ].join('\n')
 
+const CAPTURED_REWIND = CAPTURED_HALT.replace(
+    "('halt_pending:decoder','halt',NULL)",
+    "('pending_rewind:decoder','',NULL)"
+)
+
 function startCreate({ skip = false, dumpText = mariaBlocksDump([0]) + CAPTURED_HALT } = {}) {
     const stubs = makeStubs()
     stubs.databaseService.getDatabaseContainerId.resolves(FAKE_DB_CONTAINER)
@@ -84,6 +89,17 @@ describe('BootstrapService captured sync_state inspection', function () {
         expect(err).to.exist
         expect(err.name).to.equal('BootstrapSourceUnhealthyError')
         expect(err.message).to.match(/captured dump carries an xchain-sync halt_pending copy/)
+        expect(stubs.execFile.getCalls().some(call =>
+            call.args[0] === 'tar' && (call.args[1] || [])[0] === 'czf')).to.equal(false)
+    })
+
+    it('refuses an empty pending rewind captured while live gate readings are clean', async function () {
+        const { promise, stubs } = startCreate({ dumpText: mariaBlocksDump([0]) + CAPTURED_REWIND })
+        const err = await promise.then(() => null, reason => reason)
+        expect(err).to.exist
+        expect(err.name).to.equal('BootstrapSourceUnhealthyError')
+        expect(err.message).to.match(/captured dump carries an xchain-sync pending_rewind record/)
+        expect(stubs.fs.promises.writeFile.called).to.equal(false)
         expect(stubs.execFile.getCalls().some(call =>
             call.args[0] === 'tar' && (call.args[1] || [])[0] === 'czf')).to.equal(false)
     })

@@ -67,8 +67,9 @@ describe('halt marker exports and live SQL builders', () => {
 
     it('builds the pending rewind query over sync_state', () => {
         const sql = haltMarkers.pendingRewindCountSql('xchain_btc')
-        expect(sql).to.include("state_key LIKE 'pending_rewind:%'")
-        expect(sql).to.include("CHAR_LENGTH(COALESCE(state_value, '')) > 0")
+        expect(sql).to.include("LEFT(state_key, 15) = 'pending_rewind:'")
+        expect(sql).to.include('state_value IS NOT NULL')
+        expect(sql).to.not.include('LIKE')
     })
 })
 

@@ -204,6 +204,19 @@ async function countsPendingSyncHalts() {
     expect(await count(haltMarkers.pendingSyncHaltCountSql(DB))).to.equal(1)
 }
 
+async function countsPendingRewinds() {
+    await conn.query(`TRUNCATE TABLE \`${DB}\`.sync_state`)
+    const rows = [
+        ['pending_rewind:indexer', '12345'],
+        ['pending_rewind:decoder', ''],
+        ['pending_rewind:null', null],
+        ['pendingXrewind:ignored', '9']
+    ]
+    for (const [key, value] of rows)
+        await conn.query(`INSERT INTO \`${DB}\`.sync_state (state_key, state_value) VALUES (?, ?)`, [key, value])
+    expect(await count(haltMarkers.pendingRewindCountSql(DB))).to.equal(2)
+}
+
 async function readsRollbackGuardStates() {
     await conn.query(`TRUNCATE TABLE \`${DB}\`.sync_state`)
     const rows = [
@@ -252,6 +265,7 @@ describe('halt marker SQL on MariaDB', function () {
     it('reads the newest marker row, as the decoder does', readsNewestMarkerRow)
     it('counts every clear row raised inside the dump window, audited or not', countsClearsInWindow)
     it('counts every halt_pending copy that xchain-sync would restore', countsPendingSyncHalts)
+    it('counts every non-NULL pending rewind without wildcard overmatch', countsPendingRewinds)
     it('reads valid, invalid, empty and NULL rollback guard rows', readsRollbackGuardStates)
     it('keeps the reference rule in step with the decoder', pinsReferenceRule)
 })

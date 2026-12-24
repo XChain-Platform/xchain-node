@@ -29,7 +29,7 @@ function sharedArmNames(source) {
 }
 
 function hubOnlyArmNames(source) {
-    return [...new Set([...source.matchAll(/env\.((?:XC_[A-Z0-9_]+|REGTEST_ENVELOPE_NETWORK_BINDING_AT))/g)]
+    return [...new Set([...source.matchAll(/env\.([A-Z][A-Z0-9_]*)/g)]
         .map(m => m[1]))]
 }
 
@@ -47,6 +47,20 @@ function expectExact(actual, expected) {
     expect(diff.missing, 'missing gate arms').to.deep.equal([])
     expect(diff.stale, 'stale gate arms').to.deep.equal([])
 }
+
+describe('hub-only gate arm source extraction', function () {
+    it('finds arbitrary uppercase environment reads regardless of prefix', function () {
+        const source = [
+            'const first = env.XC_EXISTING_REGTEST_ACTIVATION',
+            'const second = env.FUTURE_NETWORK_POLICY_AT',
+            'const ignored = env.lowercaseName'
+        ].join('\n')
+        expect(hubOnlyArmNames(source)).to.deep.equal([
+            'XC_EXISTING_REGTEST_ACTIVATION',
+            'FUTURE_NETWORK_POLICY_AT'
+        ])
+    })
+})
 
 describe('regtest gate arm inventory parity', function () {
     before(function () {
