@@ -152,8 +152,8 @@ describe('CLI reset hub-checkpoints: federation peers and --with-capabilities @r
 
     it('passes a valid mirror scope through the CLI', async function () {
         const state = harness()
-        expect(await drive(state, ['--mirror-chains', 'bitcoin:mainnet'])).to.equal(0)
-        expect(state.rebuilt).to.not.include('Doge_Indexer.state_checkpoints')
+        expect(await drive(state, ['--mirror-chains', 'dogecoin:regtest'])).to.equal(0)
+        expect(state.rebuilt).to.include('Doge_Indexer.state_checkpoints')
     })
 
     it('refuses --with-capabilities on any other reset before it resets anything', async function () {

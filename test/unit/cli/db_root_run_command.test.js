@@ -39,6 +39,7 @@ async function runCommand(args, overrides = {}) {
         stdin: Readable.from(['SHOW DATABASES LIKE \'XChain\\_%\'\n']),
         releaseCommandLock: sinon.stub(),
         redactSecrets: message => String(message).split(secret).join('<redacted>'),
+        config: { EXTERNAL_DB: false },
         ...overrides
     }
     const program = new Command()
@@ -99,6 +100,15 @@ describe('CLI db-root-run', function () {
         })
         expect(missing.exitCode).to.equal(1)
         expect(missing.deps.spawn.called).to.equal(false)
+    })
+
+    it('refuses external database mode before resolving credentials or spawning', async function () {
+        const result = await runCommand(['query'], { config: { EXTERNAL_DB: true } })
+        expect(result.exitCode).to.equal(1)
+        expect(result.deps.getDatabaseContainerId.called).to.equal(false)
+        expect(result.deps.askMariadbRootPassword.called).to.equal(false)
+        expect(result.deps.spawn.called).to.equal(false)
+        expect(result.logs).to.include('not supported with an external database')
     })
 })
 

@@ -302,8 +302,9 @@ function resetContainerLookup(context) {
 }
 
 async function restartResetModules(context) {
-    const { coin, modulesToStop, network } = context
+    const { coin, modulesToStop, network, stoppedTargets = [] } = context
     const findContainer = resetContainerLookup(context)
+    const stoppedIds = new Map(stoppedTargets.map(target => [target.module, target.containerId]))
     console.log(`Restarting ${coin} ${network} services...`)
     // Track restart failures instead of swallowing them: a silent skip here left a wiped stack DOWN (node never restarted, every dependent service crash-looped) while `reset` still reported success.
     // "Not installed" (registry miss) stays a legitimate skip; a failed docker start gets one retry, then is reported loudly at the end.
@@ -311,7 +312,7 @@ async function restartResetModules(context) {
     for (const module of modulesToStop) {
         let containerId = null
         try {
-            containerId = await findContainer(module, coin, network)
+            containerId = stoppedIds.get(module) || await findContainer(module, coin, network)
         } catch (err) {
             // Strict, like the stop loop: the swallowing read answered null on a SQL error too, so a registry blip here left a just-wiped service DOWN and still reported a clean reset
             // (uuid:846cc40d). Nothing can be undone at this point, so report it with the other start failures rather than aborting.

@@ -29,7 +29,8 @@ function sharedArmNames(source) {
 }
 
 function hubOnlyArmNames(source) {
-    return [...new Set([...source.matchAll(/env\.(XC_[A-Z0-9_]+)/g)].map(m => m[1]))]
+    return [...new Set([...source.matchAll(/env\.((?:XC_[A-Z0-9_]+|REGTEST_ENVELOPE_NETWORK_BINDING_AT))/g)]
+        .map(m => m[1]))]
 }
 
 function gateSetDiff(actual, expected) {

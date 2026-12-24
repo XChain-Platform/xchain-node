@@ -29,7 +29,7 @@ const { getDefaultConfig, getModuleDatabaseName } = require('../config_service')
 const { dockerMariadbArgs, mariadbEnv } = require('../../utils/docker_mariadb')
 const { configuredDatabaseName } = require('../../utils/module_database_name')
 const {
-    markerTablesSql, reorgHaltHistorySql, liveSyncHaltCountSql, pendingSyncHaltCountSql,
+    markerTablesSql, reorgHaltHistorySql, liveSyncHaltCountSql, pendingSyncHaltCountSql, pendingRewindCountSql,
     rollbackGuardStateSql,
     eventsWatermarkSql, syncHaltWatermarkSql, reorgHaltsSinceSql, syncHaltsSinceSql
 } = require('../../db/halt_markers')
@@ -228,7 +228,7 @@ async function probeDatabase(run, readCount, name, since) {
 
 // Count the live halt rows in each optional marker table of `name`, for readLiveMarkers.
 async function readHaltCounts(run, readCount, name, { hasSyncHalt, hasSyncState }) {
-    const found = { reorgHalt: 0, syncHalt: 0, pendingSyncHalt: 0, rollbackGuardInvalid: 0 }
+    const found = { reorgHalt: 0, syncHalt: 0, pendingSyncHalt: 0, pendingRewind: 0, rollbackGuardInvalid: 0 }
     const history = parseReorgHaltHistory(await run(reorgHaltHistorySql(name)),
         `REORG_HALT history probe for ${name}`)
     found.reorgHalt = liveReorgHaltFromHistory(history)
@@ -243,6 +243,7 @@ async function readHaltCounts(run, readCount, name, { hasSyncHalt, hasSyncState 
     // the paired decoder is not in the archive and remains a live-only check here.
     if (hasSyncState > 0) {
         found.pendingSyncHalt = await readCount(pendingSyncHaltCountSql(name), 'sync_state halt_pending marker')
+        found.pendingRewind = await readCount(pendingRewindCountSql(name), 'sync_state pending_rewind marker')
         found.rollbackGuardInvalid = parseRollbackGuardRows(await run(rollbackGuardStateSql(name)),
             `sync_state rollback_guard probe for ${name}`)
     }
@@ -373,8 +374,14 @@ function pendingSyncHaltReason(where) {
         'the copy, then re-run the publish.'
 }
 
+function pendingRewindReason(where) {
+    return `${where} carries an unfinished xchain-sync rewind in sync_state. ` +
+        'Let xchain-sync finish or resume the rewind, then re-run the publish.'
+}
+
 module.exports = {
     pendingSyncHaltReason,
+    pendingRewindReason,
     parseCountTokens,
     parseReorgHaltHistory,
     liveReorgHaltFromHistory,

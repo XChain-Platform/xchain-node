@@ -73,7 +73,7 @@ describe('moduleOperations', function () {
     describe('resetModules()', function () {
         describe('the registry read that decides what to stop', function () {
 
-            it('reports a module the rollback cannot resolve as still down', async function () {
+            it('restarts an already-stopped module by its retained container id', async function () {
                 const stubs = makeStubs()
                 stubs.execFile.callsFake((cmd, args, cb) => cb(null, '', ''))
                 // node resolves and stops, the tracker read fails, and the
@@ -91,8 +91,8 @@ describe('moduleOperations', function () {
                     logStub.restore()
                 }
                 expect(result).to.be.false
-                expect(stubs.startContainer.called).to.be.false
-                expect(lines.join('\n')).to.include('STILL DOWN, start by hand: node')
+                expect(stubs.startContainer.calledOnceWith('container-id-123')).to.be.true
+                expect(lines.join('\n')).to.include('Restarted 1 of 1 already-stopped service(s).')
             })
         })
     })

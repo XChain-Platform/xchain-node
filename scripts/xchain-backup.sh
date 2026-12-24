@@ -46,7 +46,15 @@ mkdir -p "$STAGE_DIR"
 # Two DB access modes, auto-detected: a containerized MariaDB (dev/regtest
 # installs) or the native-DB prod install, where root auth is unix-socket
 # (no password exists in host argv or env in either mode).
-if docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null | grep -q true; then
+DOCKER_INSPECT=""
+DOCKER_INSPECT_STATUS=127
+if command -v docker >/dev/null 2>&1; then
+  set +e
+  DOCKER_INSPECT="$(docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER" 2>&1)"
+  DOCKER_INSPECT_STATUS=$?
+  set -e
+fi
+if [ "$DOCKER_INSPECT_STATUS" -eq 0 ] && [ "$DOCKER_INSPECT" = true ]; then
   if docker exec "$DB_CONTAINER" sh -c '[ -n "${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" ]'; then
     DB_MODE="container"
     db_query() { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb -u root -N -e "'"$1"'"'; }
@@ -56,12 +64,16 @@ if docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER"
     db_query() { printf '%s\n' "$1" | "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run --expect-container "$DB_CONTAINER" query; }
     db_dump()  { "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run --expect-container "$DB_CONTAINER" dump "$1"; }
   fi
-elif sudo -n mariadb -N -e 'SELECT 1' >/dev/null 2>&1; then
+elif [ "$DOCKER_INSPECT_STATUS" -eq 127 ] || { [ "$DOCKER_INSPECT_STATUS" -ne 0 ] && [[ "$DOCKER_INSPECT" == *"No such container"* || "$DOCKER_INSPECT" == *"No such object"* ]]; }; then
+  if ! sudo -n mariadb -N -e 'SELECT 1' >/dev/null 2>&1; then
+    echo "no $DB_CONTAINER container and no sudo socket-auth mariadb on $(hostname)" >&2
+    exit 1
+  fi
   DB_MODE="native"
   db_query() { sudo -n mariadb -N -e "$1"; }
   db_dump()  { sudo -n mariadb-dump --single-transaction --routines --triggers "$1"; }
 else
-  echo "no $DB_CONTAINER container and no sudo socket-auth mariadb on $(hostname)" >&2
+  printf 'backup FAILED: cannot safely classify database container %s: %s\n' "$DB_CONTAINER" "$DOCKER_INSPECT" >&2
   exit 1
 fi
 echo "db mode: $DB_MODE"

@@ -23,14 +23,46 @@ describe('DatabaseService', function () {
                 loadCredentials: sinon.stub().returns(existing)
             })
             // checkIfDatabaseIsReady for existing creds returns true
-            stubs.execFileAsync
-                .onCall(0).resolves({ stdout: VALID_CONTAINER_ID + '\n' })  // inspect (in getDatabaseContainerId)
-                .onCall(1).resolves({ stdout: VALID_CONTAINER_ID + '\n' })  // inspect again
-                .resolves({ stdout: 'OK' })                                  // mariadb responds
+            stubs.execFileAsync.callsFake((cmd, args) => Promise.resolve({
+                stdout: args.includes('inspect') ? VALID_CONTAINER_ID + '\n' : 'OK'
+            }))
             const ds = loadDatabaseService(stubs)
             const result = await ds.ensureXchainNodeAccess()
             expect(result).to.deep.equal(existing)
             expect(stubs.saveCredentials.called).to.be.false
+        })
+
+        it('waits out a starting server before checking stored credentials', async function () {
+            const existing = { user: 'xchain_node_testuser', password: 'test-pass', database: 'xchain_node' }
+            const stubs = makeStubs({
+                hasCredentials: sinon.stub().returns(true), loadCredentials: sinon.stub().returns(existing)
+            })
+            let serverPings = 0
+            stubs.execFileAsync.callsFake((cmd, args) => {
+                if (args.includes('inspect')) return Promise.resolve({ stdout: VALID_CONTAINER_ID + '\n' })
+                if (args.includes('mariadb-admin') && ++serverPings < 4) {
+                    return Promise.reject(new Error("Can't connect to local server through socket"))
+                }
+                return Promise.resolve({ stdout: 'OK' })
+            })
+            const result = await loadDatabaseService(stubs).ensureXchainNodeAccess()
+            expect(result).to.deep.equal(existing)
+            expect(serverPings).to.equal(4)
+            expect(mariadbAttempts(stubs, 'root')).to.have.length(0)
+        })
+
+        it('treats an access-denied reply as evidence that the server is up', async function () {
+            const existing = { user: 'xchain_node_testuser', password: 'test-pass', database: 'xchain_node' }
+            const stubs = makeStubs({
+                hasCredentials: sinon.stub().returns(true), loadCredentials: sinon.stub().returns(existing)
+            })
+            stubs.execFileAsync.callsFake((cmd, args) => {
+                if (args.includes('inspect')) return Promise.resolve({ stdout: VALID_CONTAINER_ID + '\n' })
+                if (args.includes('mariadb-admin')) return Promise.reject(new Error('ERROR 1045: Access denied for user'))
+                return Promise.resolve({ stdout: 'OK' })
+            })
+            expect(await loadDatabaseService(stubs).ensureXchainNodeAccess()).to.deep.equal(existing)
+            expect(mariadbAttempts(stubs, existing.user)).to.have.length(1)
         })
         })
 })
@@ -108,6 +140,19 @@ describe('DatabaseService', function () {
             }
         })
 
+        it('reports server startup failure before asking for root credentials', async function () {
+            const stubs = makeStubs({ hasCredentials: sinon.stub().returns(false) })
+            stubs.execFileAsync.callsFake((cmd, args) => {
+                if (args.includes('inspect')) return Promise.resolve({ stdout: VALID_CONTAINER_ID + '\n' })
+                return Promise.reject(new Error("Can't connect to local server through socket"))
+            })
+            let thrown
+            try { await loadDatabaseService(stubs).ensureXchainNodeAccess() } catch (err) { thrown = err }
+            expect(thrown.message).to.include('did not accept connections')
+            expect(thrown.message).to.not.match(/root password/i)
+            expect(mariadbAttempts(stubs, 'root')).to.have.length(0)
+        })
+
         it('throws "MariaDB is not responding" when root checkIfDatabaseIsReady returns false', async function () {
             // Force: no existing creds, container found, but root mariadb check fails all retries
             const stubs = makeStubs({
@@ -118,6 +163,7 @@ describe('DatabaseService', function () {
                 if (Array.isArray(args) && args.includes('inspect')) {
                     return Promise.resolve({ stdout: VALID_CONTAINER_ID + '\n' })
                 }
+                if (args.includes('mariadb-admin')) return Promise.resolve({ stdout: 'alive' })
                 return Promise.reject(new Error('mariadb not responding'))
             })
             const saved = process.env.XCHAIN_NODE_DB_ROOT_PASSWORD

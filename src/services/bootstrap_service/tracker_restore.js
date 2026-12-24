@@ -68,7 +68,7 @@ async function extractToStaging({ innerArchiveFd, innerArchiveSize, innerArchive
             hash.update(chunk)
         })
         tarProc.stderr.on('data', () => {})
-        for (const source of [readStream, counter, gunzip, tarProc]) source.on('error', fail)
+        for (const source of [readStream, counter, gunzip, tarProc, tarProc.stdin]) source.on('error', fail)
         readStream.pipe(counter).pipe(gunzip).pipe(tarProc.stdin)
         tarProc.on('close', (code, signal) => {
             if (settled) return

@@ -13,7 +13,8 @@
 const config = require('../../config')
 const {
     DEFAULT_STOPPED_RESUME_MAX_ATTEMPTS,
-    restartBackoffMs
+    restartBackoffMs,
+    restartStampMs
 } = require('./restart_state')
 const { getLogger } = require('../../observability/logger')
 const logger = getLogger()
@@ -62,12 +63,12 @@ async function handleAutohealStopped(candidate, state, result, pass, startContai
     if (!resumeStopped && stoppedResumeBlocked(candidate, failure, timing, result, now)) {
         return { handled: true, changed: false }
     }
-    return resumeStoppedContainer(candidate, state, result, { dryRun, now, failure }, startContainer)
+    return resumeStoppedContainer(candidate, state, result, { dryRun, now, wallStart: pass.wallStart, failure }, startContainer)
 }
 
 async function resumeStoppedContainer(candidate, state, result, pass, startContainer) {
     const { module, coin, network, containerId, label } = candidate
-    const { dryRun, now, failure } = pass
+    const { dryRun, now, wallStart, failure } = pass
     if (dryRun) {
         logger.info(`autoheal: DRY RUN, would retry starting ${label}`)
         return { handled: true, changed: false }
@@ -76,14 +77,14 @@ async function resumeStoppedContainer(candidate, state, result, pass, startConta
         await startContainer(containerId)
         delete state.stoppedByAutoheal[containerId]
         delete state.resumeFailures[containerId]
-        state.restarts[containerId] = now
+        state.restarts[containerId] = restartStampMs(now, wallStart)
         state.restartCount[containerId] = (state.restartCount[containerId] || 0) + 1
         result.restarted.push({ module, coin, network, containerId })
         logger.info(`autoheal: started ${label} after an earlier restart left it stopped`)
         return { handled: true, changed: true }
     } catch (err) {
         const count = failure.count + 1
-        state.resumeFailures[containerId] = { count, lastAttemptMs: now }
+        state.resumeFailures[containerId] = { count, lastAttemptMs: restartStampMs(now, wallStart) }
         result.failed.push({ module, coin, network, containerId, reason: String(err) })
         if (count >= DEFAULT_STOPPED_RESUME_MAX_ATTEMPTS) {
             result.escalated.push({ module, coin, network, containerId, attempts: count })

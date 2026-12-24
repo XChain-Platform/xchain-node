@@ -68,7 +68,7 @@ const {
     DEFAULT_MAX_LAG_BLOCKS, evaluateContainerState, evaluateStatusPayload
 } = require('./bootstrap_health_gate/status_evaluation.js')
 const {
-    parseCountTokens, readHaltMarkers, pendingSyncHaltReason
+    parseCountTokens, readHaltMarkers, pendingSyncHaltReason, pendingRewindReason
 } = require('./bootstrap_health_gate/halt_markers.js')
 
 // Which env key carries the container-internal API port for each module.
@@ -327,6 +327,7 @@ async function haltMarkerReasons(coin, network, module, dbDeps, since) {
         // re-installs it on every replica that restores the archive.
         if (markers.pendingSyncHalt > 0)
             reasons.push(pendingSyncHaltReason('the database'))
+        if (markers.pendingRewind > 0) reasons.push(pendingRewindReason('the database'))
         if (markers.rollbackGuardInvalid > 0)
             reasons.push('the database carries an invalid xchain-sync rollback_guard row in sync_state. ' +
                 'xchain-sync halts on this row at startup on every replica that restores the archive; clear ' +
@@ -349,6 +350,7 @@ async function haltMarkerReasons(coin, network, module, dbDeps, since) {
                 'derived from it are known to diverge from the source of truth.')
         if (markers.upstream && markers.upstream.pendingSyncHalt > 0)
             reasons.push(pendingSyncHaltReason(`the paired decoder database ${markers.upstream.dbName}`))
+        if (markers.upstream && markers.upstream.pendingRewind > 0) reasons.push(pendingRewindReason(`the paired decoder database ${markers.upstream.dbName}`))
         if (markers.upstream && markers.upstream.rollbackGuardInvalid > 0)
             reasons.push(`the paired decoder database ${markers.upstream.dbName} carries an invalid xchain-sync ` +
                 'rollback_guard row in sync_state. xchain-sync halts on it at startup on every replica that ' +
