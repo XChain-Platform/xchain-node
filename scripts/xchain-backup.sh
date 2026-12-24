@@ -12,8 +12,9 @@
 # contact legal@dankest.llc.
 #
 #*********************************************************************
-# XChain DB backup -> off-site box. Dumps every XChain_* database on this host
-# and rsyncs the gzipped dumps to the backup box, then prunes old copies.
+# XChain DB backup -> off-site box. Dumps every XChain_* and xchain_hub_* (hub
+# instance) database on this host, rsyncs the gzipped dumps to the backup box,
+# then prunes old copies.
 #
 # Credential safety: the direct path sources the DB container's own root env.
 # When that env is absent, the CLI resolver hands the password to docker by env
@@ -78,17 +79,24 @@ else
 fi
 echo "db mode: $DB_MODE"
 
-# Discover XChain_* DBs.
-# Run the listing outside a process substitution so a failed login aborts the
+# Discover XChain_* DBs, and the xchain_hub_* DBs that validator and service
+# hubs keep under their own names.
+# Run each listing outside a process substitution so a failed login aborts the
 # backup instead of reading as an empty install.
 if ! DB_LIST="$(db_query "SHOW DATABASES LIKE 'XChain\\_%'")"; then
   echo "backup FAILED: could not list XChain_* databases in $DB_MODE mode (root login or query failed)" >&2
   exit 1
 fi
+if ! HUB_DB_LIST="$(db_query "SHOW DATABASES LIKE 'xchain\\_hub\\_%'")"; then
+  echo "backup FAILED: could not list xchain_hub_* databases in $DB_MODE mode (root login or query failed)" >&2
+  exit 1
+fi
+# A case-insensitive server returns hub names under both patterns.
+DB_LIST="$(printf '%s\n' "$DB_LIST" "$HUB_DB_LIST" | awk 'length && !seen[$0]++')"
 DBS=()
 [ -z "$DB_LIST" ] || mapfile -t DBS <<< "$DB_LIST"
 
-[ "${#DBS[@]}" -gt 0 ] || { echo "no XChain_* databases on $(hostname)"; exit 0; }
+[ "${#DBS[@]}" -gt 0 ] || { echo "no XChain_* databases or xchain_hub_* databases on $(hostname)"; exit 0; }
 
 SAFE_RE='^[A-Za-z0-9_$]+$'
 SAFE_DBS=()

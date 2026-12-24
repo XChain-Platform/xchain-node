@@ -13,6 +13,7 @@ const SCRIPT = path.join(__dirname, '..', '..', 'scripts', 'xchain-backup.sh')
 
 const DOCKER_STUB = `#!/usr/bin/env bash
 if [ "$1" = "inspect" ]; then
+  if [ "$FAKE_MODE" = "native" ]; then echo "Error response from daemon: No such container: fake-db" >&2; exit 1; fi
   if [ "$FAKE_MODE" = "inspectdenied" ]; then echo 'permission denied' >&2; exit 1; fi
   if [ "$FAKE_MODE" = "stopped" ]; then echo false; exit 0; fi
   echo true; exit 0
@@ -26,6 +27,11 @@ if [ "$1" = "exec" ]; then
     printf 'docker-dump-script=%s\ndocker-dump-name=%s\n' "$cmd" "$7" >> "$CALL_LOG"
     if [ "$FAKE_MODE" = "dumpfail" ] && [ "$7" = "XChain_B" ]; then echo '-- partial'; exit 2; fi
     printf '%s\n' '-- dump' '-- Dump completed'
+    exit 0
+  fi
+  if [[ "$cmd" = *xchain*hub* ]]; then
+    [ -z "\${FAKE_HUB_LIST_FAIL:-}" ] || exit 1
+    for db in \${FAKE_HUBS:-}; do printf '%s\\n' "$db"; done
     exit 0
   fi
   case "$FAKE_MODE" in
@@ -54,6 +60,10 @@ if [ "$2" = "query" ]; then
   input="$(cat)"
   printf 'xchain-stdin:%s\n' "$input" >> "$CALL_LOG"
   if [ "$FAKE_MODE" = "resolverdenied" ]; then exit 2; fi
+  if [[ "$input" = *xchain*hub* ]]; then
+    for db in \${FAKE_HUBS:-}; do printf '%s\\n' "$db"; done
+    exit 0
+  fi
   printf 'XChain_A\nXChain_B\n'
   exit 0
 fi
@@ -78,6 +88,21 @@ printf 'ssh:%s\n' "$*" >> "$CALL_LOG"
 exit 0
 `
 
+const SUDO_STUB = `#!/usr/bin/env bash
+[ "$FAKE_MODE" = "native" ] || exit 1
+shift
+if [ "$1" = "mariadb-dump" ]; then
+  printf 'sudo-dump:%s\\n' "$*" >> "$CALL_LOG"
+  printf '%s\\n' '-- dump' '-- Dump completed'
+  exit 0
+fi
+case "\${@: -1}" in
+  'SELECT 1') ;;
+  *xchain*hub*) for db in \${FAKE_HUBS:-}; do printf '%s\\n' "$db"; done ;;
+  *) printf 'XChain_A\\n' ;;
+esac
+`
+
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xcbackup-'))
   const bin = path.join(dir, 'bin')
@@ -86,7 +111,7 @@ function setup() {
   fs.writeFileSync(path.join(bin, 'xchain-node'), XCHAIN_NODE_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'rsync'), RSYNC_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'ssh'), SSH_STUB, { mode: 0o755 })
-  fs.writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'sudo'), SUDO_STUB, { mode: 0o755 })
   const stage = path.join(dir, 'stage')
   return { dir, bin, stage, callLog: path.join(dir, 'calls.log') }
 }
@@ -239,6 +264,75 @@ describe('xchain-backup.sh fail-closed behaviors', function () {
     expect(r.status).to.equal(0)
     expect(r.stdout).to.contain('no XChain_* databases')
     expect(files).to.have.length(0)
+  })
+})
+
+describe('xchain-backup.sh hub databases', function () {
+  const HUBS = 'xchain_hub_mainnet_validator01 xchain_hub_validator01'
+  const dumped = files => files.filter(f => f.endsWith('.sql.gz')).map(f => f.split('.')[0]).sort()
+
+  it('dumps hub databases beside the XChain_* ones in container mode', function () {
+    const { r, files, calls } = run('ok', { env: { FAKE_HUBS: HUBS } })
+    expect(r.status).to.equal(0)
+    expect(dumped(files)).to.deep.equal(['XChain_A', 'XChain_B', ...HUBS.split(' ')])
+    expect(calls).to.include('docker-dump-name=xchain_hub_mainnet_validator01')
+    expect(calls).to.match(/--single-transaction/)
+    expect(r.stdout).to.contain('backup complete: 4 db(s)')
+  })
+
+  it('dumps hub databases through the shared root resolver', function () {
+    const { r, calls } = run('resolver', { env: { FAKE_HUBS: HUBS } })
+    expect(r.status).to.equal(0)
+    expect(calls).to.include("xchain-stdin:SHOW DATABASES LIKE 'xchain\\_hub\\_%'")
+    expect(calls).to.include('xchain-argv:<db-root-run><--expect-container><fake-db><dump><xchain_hub_validator01>')
+  })
+
+  it('dumps hub databases on a native-DB host with the same consistency flags', function () {
+    const { r, files, calls } = run('native', { env: { FAKE_HUBS: HUBS } })
+    expect(r.status).to.equal(0)
+    expect(r.stdout).to.contain('db mode: native')
+    expect(dumped(files)).to.deep.equal(['XChain_A', ...HUBS.split(' ')])
+    expect(calls).to.include(
+      'sudo-dump:mariadb-dump --single-transaction --routines --triggers xchain_hub_mainnet_validator01')
+  })
+
+  it('dumps a host that holds only hub databases', function () {
+    const { r, files } = run('empty', { env: { FAKE_HUBS: 'xchain_hub_testnet_service' } })
+    expect(r.status).to.equal(0)
+    expect(dumped(files)).to.deep.equal(['xchain_hub_testnet_service'])
+    expect(r.stdout).to.not.contain('no XChain_* databases')
+  })
+})
+
+describe('xchain-backup.sh hub database safety', function () {
+  it('dumps a name matched by both listings only once', function () {
+    const { r, calls } = run('ok', { env: { FAKE_HUBS: 'XChain_A' } })
+    expect(r.status).to.equal(0)
+    expect(calls.match(/^docker-dump-name=XChain_A$/gm)).to.have.length(1)
+    expect(r.stdout).to.contain('backup complete: 2 db(s)')
+  })
+
+  it('fails closed when the hub database listing fails', function () {
+    const { r, files, calls } = run('ok', { env: { FAKE_HUB_LIST_FAIL: '1' } })
+    expect(r.status).to.not.equal(0)
+    expect(r.stderr).to.include('backup FAILED: could not list xchain_hub_* databases')
+    expect(files).to.have.length(0)
+    expect(calls).to.not.match(/^(?:rsync|ssh):/m)
+  })
+
+  it('applies the same local and remote retention to hub dumps', function () {
+    const old = ['20260101', '20260102'].map(day => `xchain_hub_validator01.${day}T000000Z.sql.gz`)
+    const { r, files, calls } = run('empty', {
+      env: { FAKE_HUBS: 'xchain_hub_validator01', XCHAIN_BACKUP_KEEP: '1' },
+      seed: stage => old.forEach((name, i) => {
+        fs.writeFileSync(path.join(stage, name), 'saved')
+        fs.utimesSync(path.join(stage, name), 1000 + i, 1000 + i)
+      })
+    })
+    expect(r.status).to.equal(0)
+    expect(files).to.have.length(1)
+    expect(old).to.not.include(files[0])
+    expect(calls).to.match(/^ssh:.*xchain_hub_validator01\..*tail -n \+2/m)
   })
 })
 
