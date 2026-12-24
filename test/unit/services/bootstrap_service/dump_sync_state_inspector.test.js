@@ -91,13 +91,13 @@ describe('dump sync_state inspector', function () {
 })
 
 describe('dump sync_state pending rewind inspector', function () {
-    it('counts non-empty pending rewind rows only', async function () {
+    it('counts every non-NULL pending rewind row, including an empty value', async function () {
         const rows = "INSERT INTO `sync_state` VALUES " +
             "('pending_rewind:indexer','{\\\"from\\\":10}',NULL)," +
             "('PENDING_REWIND:decoder','',NULL)," +
             "('pending_rewind:empty',NULL,NULL);\n"
         expect(await inspect(CREATE + rows)).to.deep.equal({
-            pendingHalt: 0, pendingRewind: 1, rollbackGuardInvalid: 0, unreadable: []
+            pendingHalt: 0, pendingRewind: 2, rollbackGuardInvalid: 0, unreadable: []
         })
     })
 })

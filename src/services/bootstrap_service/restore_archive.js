@@ -380,9 +380,8 @@ async function importMariaDump({ dbContainerId, dbName, externalCfg, innerArchiv
         }
 
         counter.on('data', chunk => progress.update(chunk.length))
-        readStream.pipe(counter).pipe(gunzip).pipe(mysqlProc.stdin)
-
         for (const source of [readStream, gunzip, mysqlProc, mysqlProc.stdin]) source.on('error', fail)
+        readStream.pipe(counter).pipe(gunzip).pipe(mysqlProc.stdin)
         mysqlProc.on('close', code => {
             if (settled) return; settled = true
             if (code === 0) resolve()

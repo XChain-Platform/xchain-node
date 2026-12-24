@@ -149,7 +149,7 @@ class SyncStateInspector extends Writable {
                 const value = valueBytes === null ? null : decode(valueBytes)
                 if (key.startsWith('halt_pending:') && value !== null && value.length > 0)
                     this.verdict.pendingHalt++
-                if (key.startsWith('pending_rewind:') && value !== null && value.length > 0)
+                if (key.startsWith('pending_rewind:') && value !== null)
                     this.verdict.pendingRewind++
                 if (key.startsWith('rollback_guard:') && value !== null && !isValidRollbackGuardState(value))
                     this.verdict.rollbackGuardInvalid++
