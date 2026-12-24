@@ -150,6 +150,25 @@ When xchain-node manages its own MariaDB container, these optional env vars over
 | `XCHAIN_NODE_DB_MAX_CONNECTIONS` | `max-connections` (e.g. `300`) | Many connection pools against one DB (replicas, shared services) |
 | `XCHAIN_NODE_DB_FLUSH_LOG_AT_TRX_COMMIT` | `innodb-flush-log-at-trx-commit` (e.g. `2`) | Replica/cache DBs where a 1-second crash window is acceptable for speed |
 
+### Changing the buffer pool on a running node
+
+`update` and `recreate` never rebuild the database container, so a new `XCHAIN_NODE_DB_BUFFER_POOL_SIZE` does not reach a node that is already installed. `db-pool-resize` does, changing nothing but that one server argument:
+
+```bash
+xchain-node db-pool-resize --size 8G --dry-run
+xchain-node db-pool-resize --size 8G
+```
+
+The new container is built from the running one's own settings (same image, mounts, networks, env and arguments), not from the install defaults. It is created and compared before anything stops. The command then writes a private, fsynced recovery journal, stops the known writer containers configured for this database, waits for a clean MariaDB shutdown, keeps the old container as `<name>-pre-resize-<time>`, and starts the new one. If the new server is not ready in 10 minutes (`--ready-timeout-sec`), the old container is restored.
+
+It refuses to run without a complete dump from `scripts/xchain-backup.sh`, no older than two hours by both its name and modification time, for every `XChain_` and `xchain_hub_` database (`--backup-dir`, `--backup-max-age-min`). The dump header must name the expected database, and a new dump cannot be less than half the size of its predecessor. It also refuses when the datadir is not a single bind mount, an endpoint setting cannot be preserved, the image tag or root password no longer match the running container, the host lacks free memory, or an unknown container on a shared network points at this database (the utxo-tracker, encoder and regtest miner are handed the database settings but never open it, so they are refused only if they hold a connection). The dumps do not cover the `mysql` and `xchain_node` databases.
+
+A service that exits 1 when stopped counts as not stopped cleanly and aborts the run; after reading its log, `--accept-writer-exit-1` carries on. Start a real run as `setsid nohup xchain-node db-pool-resize --size 8G > pool-resize.log 2>&1 &`, because a Ctrl-C or a dropped session can cut a docker call short and roll the resize back.
+
+The resize and the backup script share a maintenance lock and wait up to 15 minutes by default (`XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS`) before failing loudly. The lock needs util-linux `flock`: without it the backup warns and runs unlocked, and the resize does not run.
+
+If the resize process or host dies, run the same command again as the same user: it finds the journal, restores the recorded old database and writers, and exits 1. Run it once more to apply the size. Until then `--dry-run` only reports the pending resize, and no command creates a database container. A `MANUAL` line names every database and writer still running or stopped; do not start either database container until that line is resolved because both use the same datadir.
+
 ## Autoheal (restart-on-unhealthy)
 
 Every persistent service container carries a Docker healthcheck, but Docker itself takes no action on the `unhealthy` state (`--restart unless-stopped` only fires when the process exits). An alive-but-stalled service would otherwise stay wedged until an operator notices it in `docker ps`. `xchain-node autoheal` closes that loop: it restarts containers that have been continuously unhealthy past a grace window, for services opted in via `autoheal: true` in the healthcheck table (currently the decoder and indexer; the utxo-tracker is deliberately excluded because it halts on purpose rather than exiting, and a restart would just re-halt it; the encoder is deliberately excluded because its health probe reports utxo-tracker readiness (unreachable, halted, lagging or mempool not ready), which restarting the encoder cannot clear).

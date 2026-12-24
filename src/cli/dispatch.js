@@ -43,7 +43,8 @@ function dispatchSettings(config) {
     // the audited clear it writes must not interleave with reset, restore or recreate.
     // `bootstrap-restore-rehearsal` is included: it creates and drops a disposable
     // database on the shared MariaDB, so it holds the lock from preCheck to exit.
-    const mutatingCommands = ['install', 'update', 'recreate', 'uninstall', 'reset', 'restore-dump', 'bootstrap', 'sync', 'start', 'stop', 'restart', 'rollback', 'autoheal', 'e2etest', 'clear-reorg-halt', 'bootstrap-restore-rehearsal', 'bootstrap-republish-clear']
+    // `db-pool-resize` swaps the database container itself and holds the lock to exit.
+    const mutatingCommands = ['install', 'update', 'recreate', 'uninstall', 'reset', 'restore-dump', 'bootstrap', 'sync', 'start', 'stop', 'restart', 'rollback', 'autoheal', 'e2etest', 'clear-reorg-halt', 'bootstrap-restore-rehearsal', 'bootstrap-republish-clear', 'db-pool-resize']
     // These commands can write persistent container state, but retain the bounded
     // non-mutating wait before starting. Once started, they hold the lock to exit.
     const holdToExitCommands = ['exec', 'shell', 'db-root-run']
@@ -81,10 +82,12 @@ function skipsPreAction(actionCommand) {
     // a lock holder exits non-zero, which the publisher would read as "no
     // combo is due" and silently drop the forced republish this whole
     // mechanism exists to guarantee.
+    // db-pool-resize skips preCheck: it must change only the database container, and preCheck
+    // would provision the bundled database and hub around it.
     // db-root-run skips preCheck so stdout contains only MariaDB bytes. It still
     // takes the command lock because password resolution writes credentials and
     // query mode can write the database.
-    return commandName === 'db-root-run'
+    return commandName === 'db-root-run' || commandName === 'db-pool-resize'
         || commandName === 'bootstrap-republish-due' || commandName === 'bootstrap-republish-clear'
 }
 
@@ -261,7 +264,7 @@ function defaultValidateRestoreDumpArgs(service, chain, network, options) {
 }
 
 function lockWithoutPreAction(commandName, actionCommand, settings, deps) {
-    if (commandName !== 'bootstrap-republish-clear' && commandName !== 'db-root-run') return
+    if (!['bootstrap-republish-clear', 'db-root-run', 'db-pool-resize'].includes(commandName)) return
     const lock = commandLock(
         commandName, lockSettingsFor(commandName, settings, deps.config), deps.acquireCommandLock)
     if (lock && commandName === 'db-root-run') actionCommand.commandLockRelease = lock.release

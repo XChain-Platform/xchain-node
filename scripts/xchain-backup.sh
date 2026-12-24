@@ -42,6 +42,27 @@ if ! [[ $KEEP =~ ^[1-9][0-9]{0,4}$ ]]; then
 fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
+# Serialize the complete backup with database container maintenance. This uses
+# util-linux flock directly, so it also works when the installed CLI predates
+# the db-pool-resize command.
+LOCK_WAIT="${XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS:-900}"
+if ! [[ $LOCK_WAIT =~ ^[1-9][0-9]{0,4}$ ]]; then
+  printf 'backup FAILED: XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS must be an integer from 1 through 99999, got %q\n' "$LOCK_WAIT" >&2
+  exit 1
+fi
+LOCK_DIR="${XCHAIN_NODE_LOCK_DIR:-$HOME/.xchain-node}"
+if command -v flock >/dev/null 2>&1; then
+  mkdir -p "$LOCK_DIR"
+  exec 9>"$LOCK_DIR/database-maintenance.lock"
+  if ! flock -w "$LOCK_WAIT" 9; then
+    echo "backup FAILED: database maintenance lock stayed held for $LOCK_WAIT s" >&2
+    exit 1
+  fi
+else
+  # db-pool-resize takes this lock through flock and cannot run without it, so there is nothing to wait for.
+  echo "backup WARNING: flock is not installed, so this backup holds no database maintenance lock" >&2
+fi
+
 mkdir -p "$STAGE_DIR"
 
 # Two DB access modes, auto-detected: a containerized MariaDB (dev/regtest

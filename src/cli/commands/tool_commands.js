@@ -3,6 +3,7 @@
 
 const config = require('../../config')
 const { registerDbDumpCommands } = require('./db_dump_commands')
+const { registerDbPoolCommand } = require('./db_pool_command')
 
 function registerExec(program, deps) {
     const { filterCommandParameters, execModules } = deps
@@ -96,6 +97,7 @@ function registerShell(program, deps) {
 
 function registerToolCommands(program, deps) {
     registerDbDumpCommands(program, deps)
+    registerDbPoolCommand(program)
     registerExec(program, deps)
     registerClearReorgHalt(program, deps)
     registerRestoreDump(program, deps)

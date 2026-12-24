@@ -6,6 +6,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const pathWithoutFlock = require('../helpers/path_without_flock')
 const { spawnSync } = require('child_process')
 const { expect } = require('chai')
 
@@ -26,7 +27,7 @@ if [ "$1" = "exec" ]; then
   if [[ "$cmd" = *mariadb-dump* ]]; then
     printf 'docker-dump-script=%s\ndocker-dump-name=%s\n' "$cmd" "$7" >> "$CALL_LOG"
     if [ "$FAKE_MODE" = "dumpfail" ] && [ "$7" = "XChain_B" ]; then echo '-- partial'; exit 2; fi
-    printf '%s\n' '-- dump' '-- Dump completed'
+    printf '%s\n' "-- Host: localhost    Database: $7" '-- dump' '-- Dump completed'
     exit 0
   fi
   if [[ "$cmd" = *xchain*hub* ]]; then
@@ -72,7 +73,7 @@ if [ "$2" = "dump" ]; then
     echo '-- partial'
     exit 2
   fi
-  printf '%s\n' '-- dump' '-- Dump completed'
+  printf '%s\n' "-- Host: localhost    Database: $3" '-- dump' '-- Dump completed'
   exit 0
 fi
 exit 64
@@ -88,12 +89,18 @@ printf 'ssh:%s\n' "$*" >> "$CALL_LOG"
 exit 0
 `
 
+const FLOCK_STUB = `#!/usr/bin/env bash
+printf 'flock:%s\n' "$*" >> "$CALL_LOG"
+if [ "\${FAKE_LOCK_HELD:-}" = 1 ]; then exit 1; fi
+exit 0
+`
+
 const SUDO_STUB = `#!/usr/bin/env bash
 [ "$FAKE_MODE" = "native" ] || exit 1
 shift
 if [ "$1" = "mariadb-dump" ]; then
   printf 'sudo-dump:%s\\n' "$*" >> "$CALL_LOG"
-  printf '%s\\n' '-- dump' '-- Dump completed'
+  printf '%s\\n' "-- Host: localhost    Database: \${@: -1}" '-- dump' '-- Dump completed'
   exit 0
 fi
 case "\${@: -1}" in
@@ -112,6 +119,7 @@ function setup() {
   fs.writeFileSync(path.join(bin, 'rsync'), RSYNC_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'ssh'), SSH_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'sudo'), SUDO_STUB, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'flock'), FLOCK_STUB, { mode: 0o755 })
   const stage = path.join(dir, 'stage')
   return { dir, bin, stage, callLog: path.join(dir, 'calls.log') }
 }
@@ -125,8 +133,9 @@ function listFiles(root, relative = '') {
   })
 }
 
-function run(mode, { env = {}, seed } = {}) {
+function run(mode, { env = {}, seed, noFlock = false } = {}) {
   const t = setup()
+  const searchPath = noFlock ? pathWithoutFlock(t.bin) : `${t.bin}:${process.env.PATH}`
   if (seed) {
     fs.mkdirSync(t.stage, { recursive: true })
     seed(t.stage)
@@ -134,7 +143,7 @@ function run(mode, { env = {}, seed } = {}) {
   const r = spawnSync('bash', [SCRIPT], {
     encoding: 'utf8',
     env: {
-      PATH: `${t.bin}:${process.env.PATH}`,
+      PATH: searchPath,
       HOME: t.dir,
       FAKE_MODE: mode,
       CALL_LOG: t.callLog,
@@ -191,6 +200,37 @@ function registerResolverTests() {
 }
 
 describe('xchain-backup.sh fail-closed', function () {
+  it('takes the database maintenance lock with a bounded wait before touching the database', function () {
+    const { r, calls } = run('ok', { env: { XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS: '17' } })
+    expect(r.status).to.equal(0)
+    expect(calls).to.match(/^flock:-w 17 9/m)
+    expect(calls).to.not.match(/^flock:-n/m)
+  })
+
+  it('fails loudly without dumping or shipping when the maintenance lock stays held', function () {
+    const { r, files, calls } = run('ok', {
+      env: { FAKE_LOCK_HELD: '1', XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS: '1' }
+    })
+    expect(r.status).to.not.equal(0)
+    expect(r.stderr).to.match(/backup FAILED:.*maintenance lock/)
+    expect(files).to.have.length(0)
+    expect(calls).to.not.match(/docker-dump|rsync:|ssh:/)
+  })
+
+  it('still backs up, with a warning, on a host that has no flock', function () {
+    const { r, files } = run('ok', { noFlock: true })
+    expect(r.status, r.stderr).to.equal(0)
+    expect(files.filter(f => f.endsWith('.sql.gz'))).to.not.have.length(0)
+    expect(r.stderr).to.match(/backup WARNING:.*flock/)
+  })
+
+  it('does not require a new xchain-node command when direct container access works', function () {
+    const { r, calls } = run('ok')
+    expect(r.status).to.equal(0)
+    expect(calls).to.not.match(/^xchain-argv:/m)
+    expect(calls).to.match(/^flock:/m)
+  })
+
   it('does not fall through to native mode when inspect is denied', function () {
     const { r, calls } = run('inspectdenied')
     expect(r.status).to.not.equal(0)
