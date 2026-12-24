@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.12] - 2026-12-23
+
+### Changed
+
+- Carry hub 1.0.12, which keeps row-root archive frames within the peer payload limit and settles stranded batches.
+
 ## [1.0.11] - 2026-12-22
 
 ### Changed
