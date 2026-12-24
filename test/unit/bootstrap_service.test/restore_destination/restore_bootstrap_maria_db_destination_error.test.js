@@ -16,7 +16,7 @@ const {
     makeStubs,
     stubVerifiedInner,
     loadBootstrapService
-} = require('./helpers/support')
+} = require('../helpers/support')
 
 let savedRequireSigned
 
