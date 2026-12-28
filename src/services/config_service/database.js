@@ -20,6 +20,23 @@ const { assertContainerReachableDbHost } = require('./validation')
 
 let crypto, XChainService, sidecars
 
+const DEFAULT_HUB_ENDPOINTS = Object.freeze({
+    mainnet: Object.freeze([
+        'validator01.xchain.io:10021',
+        'validator02.xchain.io:10022',
+        'validator03.xchain.io:10023',
+        'validator04.xchain.io:10024',
+        'validator05.xchain.io:10025'
+    ]),
+    testnet: Object.freeze([
+        'validator01.xchain.io:10002',
+        'validator02.xchain.io:10002',
+        'validator03.xchain.io:10002',
+        'validator04.xchain.io:10002',
+        'validator05.xchain.io:10002'
+    ])
+})
+
 function configure(dependencies) {
     ({ crypto, XChainService, sidecars } = dependencies)
 }
@@ -53,12 +70,52 @@ function setIndexerHubPassword(defaultConfig, defaultValues, module) {
     }
 }
 
+function defaultHubUrls(network) {
+    const normalized = typeof network === 'string' ? network.trim().toLowerCase() : ''
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_HUB_ENDPOINTS, normalized)) {
+        throw new Error('HUB_SEED_URLS default is unavailable for network "' + (normalized || 'unset') + '"')
+    }
+    return DEFAULT_HUB_ENDPOINTS[normalized].map(endpoint => 'http://' + endpoint)
+}
+
+function normalizeHubUrl(address) {
+    let parsed
+    try {
+        parsed = new URL(typeof address === 'string' ? address.trim() : '')
+    } catch (err) {
+        throw new Error('Invalid hub URL in HUB_API_URL or HUB_SEED_URLS')
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname ||
+        parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
+        throw new Error('Invalid hub URL in HUB_API_URL or HUB_SEED_URLS')
+    }
+    return parsed.origin
+}
+
+function validateHubApiSelection(defaultConfig, defaultValues, network) {
+    if (!defaultConfig.HUB_API_URL) return
+    const hubSeedUrls = "HUB_SEED_URLS" in defaultConfig
+        ? defaultConfig.HUB_SEED_URLS
+        : defaultValues.HUB_SEED_URLS
+    if (!hubSeedUrls) return
+    const seeds = []
+    for (const item of String(hubSeedUrls).split(',')) {
+        const value = item.trim()
+        if (!value) continue
+        if (value === 'default') seeds.push(...defaultHubUrls(network))
+        else seeds.push(value)
+    }
+    const explicitUrl = normalizeHubUrl(defaultConfig.HUB_API_URL)
+    if (!seeds.some(seed => normalizeHubUrl(seed) === explicitUrl)) {
+        throw new Error('HUB_API_URL must also appear in HUB_SEED_URLS')
+    }
+}
+
 function mergeDefaults(defaultConfig, defaultValues) {
     const hubSeedUrls = "HUB_SEED_URLS" in defaultConfig
         ? defaultConfig.HUB_SEED_URLS
         : defaultValues.HUB_SEED_URLS
     const hasHubSeedUrls = Boolean(hubSeedUrls)
-    if (hasHubSeedUrls) delete defaultConfig.HUB_API_URL
     for (const key in defaultValues) {
         if (!(key in defaultConfig) && !(hasHubSeedUrls && key === "HUB_API_URL")) {
             defaultConfig[key] = defaultValues[key]
@@ -81,5 +138,5 @@ function applyExternalDatabase(defaultConfig, externalConfig) {
 
 module.exports = {
     configure, dbPasswordCanRotate, getOrCreateHubDbPass, generateDatabaseCredentials,
-    setIndexerHubPassword, mergeDefaults, applyExternalDatabase
+    setIndexerHubPassword, validateHubApiSelection, mergeDefaults, applyExternalDatabase
 }

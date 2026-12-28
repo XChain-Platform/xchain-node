@@ -170,6 +170,9 @@
     "test/unit/module_operations.test/20_update_partial_outcome.test.js": "test/unit/module_operations.test/update/20_update_partial_outcome.test.js"
   },
   "titles": {
+    "test/unit/config_service.test/hub_failover.test.js": {
+      "ConfigService indexer hub failover environment removes an old per-coin pinned feed URL when host seed mode is set": "ConfigService indexer hub failover environment keeps a per-coin pinned feed URL when host seed mode includes it"
+    },
     "test/unit/migration_precondition_service.test/05_from_genesis_v0200_reset_predicates.test.js": {
       "from-genesis v0.20.0 reset predicates evaluates all 21 generated predicates and finds the 19 v0.19.0 rows satisfied by the reset schema": "from-genesis v0.20.0 reset predicates evaluates all 22 generated predicates and finds the 19 v0.19.0 rows satisfied by the reset schema",
       "from-genesis v0.20.0 reset predicates evaluates all 21 generated predicates and finds none satisfied by an unmigrated schema": "from-genesis v0.20.0 reset predicates evaluates all 22 generated predicates and finds none satisfied by an unmigrated schema"

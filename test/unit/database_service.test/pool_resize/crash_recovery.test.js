@@ -35,7 +35,7 @@ function assertRecovered(docker) {
     }
 }
 
-describe('db pool resize: process-death recovery journal', function () {
+function registerCrashBoundaryTests() {
     it('keeps the crash matrix synchronized with the implementation step list', function () {
         expect(STEP_BOUNDARIES).to.deep.equal(CRASH_BOUNDARIES)
     })
@@ -68,20 +68,22 @@ describe('db pool resize: process-death recovery journal', function () {
             expect(fs.existsSync(journalPath)).to.equal(false)
         })
     }
+}
 
-    async function dieAt(boundary, behavior = {}) {
-        const docker = new FakeDocker(behavior)
-        const backupDir = writeBackups()
-        const journalPath = path.join(backupDir, 'resize-journal.json')
-        const death = Object.assign(new Error('simulated process death'), { code: 'SIMULATED_PROCESS_DEATH' })
-        try {
-            await resizePool(docker, options(backupDir, journalPath, {
-                onStep: step => { if (step === boundary) throw death }
-            }))
-        } catch (err) { expect(err).to.equal(death) }
-        return { docker, journalPath, rerun: extra => resizePool(docker, options(backupDir, journalPath, extra)) }
-    }
+async function dieAt(boundary, behavior = {}) {
+    const docker = new FakeDocker(behavior)
+    const backupDir = writeBackups()
+    const journalPath = path.join(backupDir, 'resize-journal.json')
+    const death = Object.assign(new Error('simulated process death'), { code: 'SIMULATED_PROCESS_DEATH' })
+    try {
+        await resizePool(docker, options(backupDir, journalPath, {
+            onStep: step => { if (step === boundary) throw death }
+        }))
+    } catch (err) { expect(err).to.equal(death) }
+    return { docker, journalPath, rerun: extra => resizePool(docker, options(backupDir, journalPath, extra)) }
+}
 
+function registerInFlightRecoveryTests() {
     it('waits out writer stops that were still in flight when the command died', async function () {
         const { docker, rerun } = await dieAt('journal-prepared')
         docker.beginStop('xchain-node-bitcoin-mainnet-xchain-indexer')
@@ -124,7 +126,9 @@ describe('db pool resize: process-death recovery journal', function () {
         expect(fs.existsSync(journalPath)).to.equal(true)
         expect(lines.join('\n')).to.match(/MANUAL:.*not ready/)
     })
+}
 
+function registerRecoveryGuardTests() {
     it('does not read restarts from before the resize as a crash loop', async function () {
         const { docker, rerun } = await dieAt('journal-prepared')
         docker.original.RestartCount = 7
@@ -163,7 +167,9 @@ describe('db pool resize: process-death recovery journal', function () {
         expect(docker.did('stop', DB)).to.equal(false)
         expect(lines.join('\n')).to.match(/REFUSED:.*journal/)
     })
+}
 
+function registerUnknownServerTest() {
     it('never starts the old server when an unknown server already runs on the datadir during recovery', async function () {
         const docker = new FakeDocker()
         const backupDir = writeBackups()
@@ -187,4 +193,11 @@ describe('db pool resize: process-death recovery journal', function () {
         expect(docker.did('start', DB)).to.equal(false)
         expect(lines.join('\n')).to.match(/MANUAL:.*unexpected-database.*running/)
     })
+}
+
+describe('db pool resize: process-death recovery journal', function () {
+    registerCrashBoundaryTests()
+    registerInFlightRecoveryTests()
+    registerRecoveryGuardTests()
+    registerUnknownServerTest()
 })
