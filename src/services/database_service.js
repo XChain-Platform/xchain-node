@@ -60,7 +60,7 @@ const {
     loadDbRootPassword, saveDbRootPassword
 } = require('./credentials_service')
 
-const { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, getDatabaseContainerId, getDatabaseContainerPresence, getDatabaseHostPort, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, configureDependencies: configureContainerAccess } = require('./database_service/container_access')
+const { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, getDatabaseContainerId, getDatabaseContainerPresence, getDatabaseHostPort, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, waitForDatabaseServer, configureDependencies: configureContainerAccess } = require('./database_service/container_access')
 const { getExternalDbConfig, pingExternalDatabase, configureDependencies: configureExternalDb } = require('./database_service/external_db')
 const { askMariadbRootPassword, executeDockerMariaDbCommand, executeDockerMariaDbCommandAs, executeNativeMariaDbCommand, configureDependencies: configureMariadbExec } = require('./database_service/mariadb_exec')
 const { configureDependencies: configurePersistedDatadir } = require('./database_service/persisted_datadir')
@@ -122,6 +122,7 @@ async function ensureDatabasePool() {
 module.exports = {
     checkIfDatabaseModuleExists,
     checkIfDatabaseIsReady,
+    waitForDatabaseServer,
     askMariadbRootPassword,
     executeDockerMariaDbCommand,
     executeNativeMariaDbCommand,

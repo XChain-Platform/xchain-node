@@ -53,6 +53,19 @@ function railStacks(containers, deps, mirrorChains) {
     const hubs = containers.filter(container => dockerName(container) === ownHub)
     const stacks = hubs.map(hub => railStack(containers, hub, deps, mirrorChains))
     if (!stacks.length) throw new Error(`reset hub-checkpoints: no rail hub container named ${ownHub} was found`)
+    if (mirrorChains) {
+        const matched = new Set()
+        for (const stack of stacks) {
+            for (const mirror of stack.mirrors) {
+                const match = dockerName(mirror).match(/-(bitcoin|litecoin|dogecoin)-(mainnet|testnet|regtest)-xchain-indexer$/)
+                if (match) matched.add(`${match[1]}:${match[2]}`)
+            }
+        }
+        const unmatched = [...mirrorChains].filter(pair => !matched.has(pair))
+        if (unmatched.length) {
+            throw new Error(`reset hub-checkpoints: no mirror target found for ${unmatched.join(', ')}`)
+        }
+    }
     return stacks
 }
 

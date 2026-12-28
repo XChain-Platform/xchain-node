@@ -43,10 +43,11 @@ function dispatchSettings(config) {
     // the audited clear it writes must not interleave with reset, restore or recreate.
     // `bootstrap-restore-rehearsal` is included: it creates and drops a disposable
     // database on the shared MariaDB, so it holds the lock from preCheck to exit.
-    const mutatingCommands = ['install', 'update', 'recreate', 'uninstall', 'reset', 'restore-dump', 'bootstrap', 'sync', 'start', 'stop', 'restart', 'rollback', 'autoheal', 'e2etest', 'clear-reorg-halt', 'bootstrap-restore-rehearsal', 'bootstrap-republish-clear']
+    // `db-pool-resize` swaps the database container itself and holds the lock to exit.
+    const mutatingCommands = ['install', 'update', 'recreate', 'uninstall', 'reset', 'restore-dump', 'bootstrap', 'sync', 'start', 'stop', 'restart', 'rollback', 'autoheal', 'e2etest', 'clear-reorg-halt', 'bootstrap-restore-rehearsal', 'bootstrap-republish-clear', 'db-pool-resize']
     // These commands can write persistent container state, but retain the bounded
     // non-mutating wait before starting. Once started, they hold the lock to exit.
-    const holdToExitCommands = ['exec', 'shell']
+    const holdToExitCommands = ['exec', 'shell', 'db-root-run']
     // How long a non-mutating command blocks for a lock-holding mutator before
     // giving up (bounded so a read-only command pauses, then errors clearly,
     // rather than corrupting the stack by provisioning concurrently). Tunable.
@@ -81,9 +82,12 @@ function skipsPreAction(actionCommand) {
     // a lock holder exits non-zero, which the publisher would read as "no
     // combo is due" and silently drop the forced republish this whole
     // mechanism exists to guarantee.
-    // db-root-run must emit only MariaDB bytes: preCheck status or provisioning
-    // output would corrupt its query result or streamed dump.
-    return commandName === 'db-root-run'
+    // db-pool-resize skips preCheck: it must change only the database container, and preCheck
+    // would provision the bundled database and hub around it.
+    // db-root-run skips preCheck so stdout contains only MariaDB bytes. It still
+    // takes the command lock because password resolution writes credentials and
+    // query mode can write the database.
+    return commandName === 'db-root-run' || commandName === 'db-pool-resize'
         || commandName === 'bootstrap-republish-due' || commandName === 'bootstrap-republish-clear'
 }
 
@@ -259,6 +263,13 @@ function defaultValidateRestoreDumpArgs(service, chain, network, options) {
     return validateTarget(service, chain, network, options, { config })
 }
 
+function lockWithoutPreAction(commandName, actionCommand, settings, deps) {
+    if (!['bootstrap-republish-clear', 'db-root-run', 'db-pool-resize'].includes(commandName)) return
+    const lock = commandLock(
+        commandName, lockSettingsFor(commandName, settings, deps.config), deps.acquireCommandLock)
+    if (lock && commandName === 'db-root-run') actionCommand.commandLockRelease = lock.release
+}
+
 async function beforeAction(thisCommand, actionCommand, settings, deps) {
     const {
         setVerbose, maybeSelfUpdateBeforeUpdate, redactSecrets,
@@ -278,9 +289,7 @@ async function beforeAction(thisCommand, actionCommand, settings, deps) {
     // or network is decided from the arguments alone, so it must not pay for the preCheck hub config push.
     if (commandName === 'restore-dump' && refuseBadRestoreDumpArgs(actionCommand, deps, redactSecrets)) return
     if (skipsPreAction(actionCommand)) {
-        if (commandName === 'bootstrap-republish-clear') {
-            commandLock(commandName, lockSettingsFor(commandName, settings, deps.config), acquireCommandLock)
-        }
+        lockWithoutPreAction(commandName, actionCommand, settings, deps)
         return
     }
 

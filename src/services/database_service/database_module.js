@@ -32,6 +32,7 @@ let { statusChanged }           = require('../status_service')
 const { createDatabaseContainerRunArgs } = require('./container_run_args')
 const { notRunningHint } = require('./not_running_hint')
 const { resolveBufferPoolSize } = require('./buffer_pool_size')
+const { assertNoUnfinishedResize } = require('./pool_resize/operation_journal')
 let config = require('../../config');
 let peers = require('../peer_services').bindPeerServices((file) => require(path.join('..', file)))
 let { getLogger } = require('../../observability/logger');
@@ -41,7 +42,7 @@ let {
     hasCredentials, loadCredentials, saveCredentials
 } = require('../credentials_service')
 
-let { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, getDatabaseContainerId, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, waitForFirstBoot } = require('./container_access')
+let { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, getDatabaseContainerId, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, waitForDatabaseServer, waitForFirstBoot } = require('./container_access')
 let { getExternalDbConfig, verifyExternalDatabase, assertBundledModeAllowed } = require('./external_db')
 let { askMariadbRootPassword, executeNativeMariaDbCommand, executeDockerMariaDbCommand } = require('./mariadb_exec')
 let { dbDatadirState, confirmPersistedDatadirRootPassword } = require('./persisted_datadir')
@@ -280,6 +281,7 @@ async function buildDatabaseModule(coin, network) {
     if (EXTERNAL_DB) return verifyExternalDatabase()
     const existingId = await checkIfDatabaseModuleExists(coin, network)
     if (!existingId) {
+        assertNoUnfinishedResize(config.XCHAIN_NODE_LOCK_DIR)
         assertBundledModeAllowed()
         return createDatabaseModule(coin, network)
     }
@@ -329,6 +331,10 @@ async function ensureDockerXchainNodeAccess(existing) {
     const containerId = await getDatabaseContainerId()
     if (!containerId) {
         throw new Error("MariaDB container not found; install it before requesting access")
+    }
+    if (!(await waitForDatabaseServer())) {
+        const containerName = getDockerContainerImageName(DB_MODULE_NAME, '', '')
+        throw new Error(`MariaDB container is running but its server did not accept connections; check \`docker logs ${containerName}\` and re-run`)
     }
 
     if (existing) {

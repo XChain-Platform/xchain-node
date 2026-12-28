@@ -251,12 +251,13 @@ async function readImageCatchUpCapability(module, coin, network, { runner = defa
 // The archive's claimed end height, or a detail naming the target its claimed
 // identity contradicts. Both come from the unsigned bootstrap.json, so a
 // mismatch only ever stops the comparison; it never refuses or retires anything.
-async function readArchiveClaim(archivePath, target, deps) {
-    const meta = deps.readBootstrapArchiveMeta || archiveMeta.readBootstrapArchiveMeta
+async function readArchiveClaim(archivePath, target, deps, suppliedMeta, metaSupplied) {
+    const reader = deps.readBootstrapArchiveMeta || archiveMeta.readBootstrapArchiveMeta
     let parsed = null
-    try {
-        parsed = await meta(archivePath)
-    } catch { /* no metadata is "unknown", handled by the caller */ }
+    if (metaSupplied) parsed = suppliedMeta
+    else try {
+        parsed = await reader(archivePath)
+    } catch { /* no leading metadata is "unknown", handled by the caller */ }
     let mismatch = null
     try {
         const identity = (deps.compareArchiveIdentity || archiveMeta.compareArchiveIdentity)(parsed, target)
@@ -295,12 +296,15 @@ async function readServiceWaits({ coin, network, module }, archiveHeight, chainI
 // height, asks the node, asks the service, compares, prints the verdict
 // (all but a refusal, which the caller prints once the archive is verified).
 // Returns { verdict, refuse, detail, archiveHeight, nodeHeight, gap, ibd, waitsOn }.
-async function assessNodeTipForRestore({ coin, network, module, archivePath }, deps = {}) {
+async function assessNodeTipForRestore(request, deps = {}) {
+    const { coin, network, module, archivePath, archiveMeta: suppliedMeta } = request
     if (guardSkipped()) {
         logger.info('WARNING: XCHAIN_NODE_SKIP_NODE_TIP_GUARD is set: the archive height is NOT compared with the coin node tip.')
         return { verdict: VERDICT.SKIPPED, refuse: false, detail: 'node tip guard skipped by XCHAIN_NODE_SKIP_NODE_TIP_GUARD' }
     }
-    const { archiveHeight, mismatch } = await readArchiveClaim(archivePath, { module, coin, network }, deps)
+    const metaSupplied = Object.prototype.hasOwnProperty.call(request, 'archiveMeta')
+    const { archiveHeight, mismatch } = await readArchiveClaim(
+        archivePath, { module, coin, network }, deps, suppliedMeta, metaSupplied)
     if (mismatch) {
         logger.info(`Note: ${mismatch}.`)
         return { verdict: VERDICT.UNKNOWN, refuse: false, detail: mismatch }
@@ -318,6 +322,9 @@ async function assessNodeTipForRestore({ coin, network, module, archivePath }, d
 
     const serviceWaits = await readServiceWaits({ coin, network, module }, archiveHeight, chainInfo, deps)
     const result = evaluateNodeTipAgainstArchive({ archiveHeight, chainInfo, serviceWaits, module })
+    if (!metaSupplied && !Number.isInteger(archiveHeight)) {
+        result.detail = "no bootstrap.json was found as the archive's first entry, so its end height cannot be compared with the node"
+    }
     if (result.verdict === VERDICT.UNKNOWN && nodeProblem) result.detail = `${result.detail} (${nodeProblem})`
     result.refuse = result.verdict === VERDICT.BEHIND_REFUSE
 

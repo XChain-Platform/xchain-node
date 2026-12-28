@@ -12,12 +12,16 @@
 # contact legal@dankest.llc.
 #
 #*********************************************************************
-# XChain DB backup -> off-site box. Dumps every XChain_* database on this host
-# and rsyncs the gzipped dumps to the backup box, then prunes old copies.
+# XChain DB backup -> off-site box. Dumps every XChain_* and xchain_hub_* (hub
+# instance) database on this host, rsyncs the gzipped dumps to the backup box,
+# then prunes old copies.
 #
 # Credential safety: the direct path sources the DB container's own root env.
 # When that env is absent, the CLI resolver hands the password to docker by env
 # name only, so the secret never reaches argv or any file this script writes.
+# Resolver mode refuses unless this CLI resolves XCHAIN_DB_CONTAINER as its own
+# database container. Use a CLI configured for that stack's NODE_PREFIX when
+# backing up another prefix whose container has no root-password environment.
 # Database names are allowlisted before they reach a shell, path or remote command.
 #
 # This is a DR backup, distinct from `xchain-node bootstrap create` (which
@@ -38,42 +42,82 @@ if ! [[ $KEEP =~ ^[1-9][0-9]{0,4}$ ]]; then
 fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
+# Serialize the complete backup with database container maintenance. This uses
+# util-linux flock directly, so it also works when the installed CLI predates
+# the db-pool-resize command.
+LOCK_WAIT="${XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS:-900}"
+if ! [[ $LOCK_WAIT =~ ^[1-9][0-9]{0,4}$ ]]; then
+  printf 'backup FAILED: XCHAIN_DATABASE_MAINTENANCE_LOCK_WAIT_SECONDS must be an integer from 1 through 99999, got %q\n' "$LOCK_WAIT" >&2
+  exit 1
+fi
+LOCK_DIR="${XCHAIN_NODE_LOCK_DIR:-$HOME/.xchain-node}"
+if command -v flock >/dev/null 2>&1; then
+  mkdir -p "$LOCK_DIR"
+  exec 9>"$LOCK_DIR/database-maintenance.lock"
+  if ! flock -w "$LOCK_WAIT" 9; then
+    echo "backup FAILED: database maintenance lock stayed held for $LOCK_WAIT s" >&2
+    exit 1
+  fi
+else
+  # db-pool-resize takes this lock through flock and cannot run without it, so there is nothing to wait for.
+  echo "backup WARNING: flock is not installed, so this backup holds no database maintenance lock" >&2
+fi
+
 mkdir -p "$STAGE_DIR"
 
 # Two DB access modes, auto-detected: a containerized MariaDB (dev/regtest
 # installs) or the native-DB prod install, where root auth is unix-socket
 # (no password exists in host argv or env in either mode).
-if docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null | grep -q true; then
+DOCKER_INSPECT=""
+DOCKER_INSPECT_STATUS=127
+if command -v docker >/dev/null 2>&1; then
+  set +e
+  DOCKER_INSPECT="$(docker inspect --type container --format '{{.State.Running}}' "$DB_CONTAINER" 2>&1)"
+  DOCKER_INSPECT_STATUS=$?
+  set -e
+fi
+if [ "$DOCKER_INSPECT_STATUS" -eq 0 ] && [ "$DOCKER_INSPECT" = true ]; then
   if docker exec "$DB_CONTAINER" sh -c '[ -n "${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" ]'; then
     DB_MODE="container"
     db_query() { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb -u root -N -e "'"$1"'"'; }
     db_dump()  { docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" mariadb-dump -u root --single-transaction --routines --triggers "$1"' sh "$1"; }
   else
     DB_MODE="container (resolver)"
-    db_query() { printf '%s\n' "$1" | "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run query; }
-    db_dump()  { "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run dump "$1"; }
+    db_query() { printf '%s\n' "$1" | "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run --expect-container "$DB_CONTAINER" query; }
+    db_dump()  { "${XCHAIN_NODE_BIN:-xchain-node}" db-root-run --expect-container "$DB_CONTAINER" dump "$1"; }
   fi
-elif sudo -n mariadb -N -e 'SELECT 1' >/dev/null 2>&1; then
+elif [ "$DOCKER_INSPECT_STATUS" -eq 127 ] || { [ "$DOCKER_INSPECT_STATUS" -ne 0 ] && [[ "$DOCKER_INSPECT" == *"No such container"* || "$DOCKER_INSPECT" == *"No such object"* ]]; }; then
+  if ! sudo -n mariadb -N -e 'SELECT 1' >/dev/null 2>&1; then
+    echo "no $DB_CONTAINER container and no sudo socket-auth mariadb on $(hostname)" >&2
+    exit 1
+  fi
   DB_MODE="native"
   db_query() { sudo -n mariadb -N -e "$1"; }
   db_dump()  { sudo -n mariadb-dump --single-transaction --routines --triggers "$1"; }
 else
-  echo "no $DB_CONTAINER container and no sudo socket-auth mariadb on $(hostname)" >&2
+  printf 'backup FAILED: cannot safely classify database container %s: %s\n' "$DB_CONTAINER" "$DOCKER_INSPECT" >&2
   exit 1
 fi
 echo "db mode: $DB_MODE"
 
-# Discover XChain_* DBs.
-# Run the listing outside a process substitution so a failed login aborts the
+# Discover XChain_* DBs, and the xchain_hub_* DBs that validator and service
+# hubs keep under their own names.
+# Run each listing outside a process substitution so a failed login aborts the
 # backup instead of reading as an empty install.
 if ! DB_LIST="$(db_query "SHOW DATABASES LIKE 'XChain\\_%'")"; then
   echo "backup FAILED: could not list XChain_* databases in $DB_MODE mode (root login or query failed)" >&2
   exit 1
 fi
+if ! HUB_DB_LIST="$(db_query "SHOW DATABASES LIKE 'xchain\\_hub\\_%'")"; then
+  echo "backup FAILED: could not list xchain_hub_* databases in $DB_MODE mode (root login or query failed)" >&2
+  exit 1
+fi
+# A case-insensitive server returns hub names under both patterns.
+DB_LIST="$(printf '%s\n' "$DB_LIST" "$HUB_DB_LIST" | awk 'length && !seen[$0]++')"
 DBS=()
 [ -z "$DB_LIST" ] || mapfile -t DBS <<< "$DB_LIST"
 
-[ "${#DBS[@]}" -gt 0 ] || { echo "no XChain_* databases on $(hostname)"; exit 0; }
+[ "${#DBS[@]}" -gt 0 ] || { echo "no XChain_* databases or xchain_hub_* databases on $(hostname)"; exit 0; }
 
 SAFE_RE='^[A-Za-z0-9_$]+$'
 SAFE_DBS=()

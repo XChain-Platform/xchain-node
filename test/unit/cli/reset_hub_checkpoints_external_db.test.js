@@ -195,6 +195,27 @@ async function quietReset(state, options) {
 }
 
 describe('reset hub-checkpoints external MariaDB backup', function () {
+    it('removes a newly-created defaults file when its mode setup fails', async function () {
+        const state = harness()
+        state.dependencies.fs.chmodSync = () => { throw new Error('forced chmod failure') }
+        let failure
+        try { await quietReset(state, {}) } catch (err) { failure = err }
+        expect(failure.message).to.include('forced chmod failure')
+        expect(state.events).to.include('defaults-unlink')
+        expect([...state.fs.files.keys()].some(file => file.endsWith('.defaults-extra'))).to.equal(false)
+    })
+
+    it('does not remove a pre-existing defaults path after an exclusive-create refusal', async function () {
+        const state = harness()
+        const defaultsPath = '/backups/hub-checkpoints-20261215T120000000Z.sql.defaults-extra'
+        state.fs.files.set(defaultsPath, { text: 'pre-existing', mode: 0o600 })
+        let failure
+        try { await quietReset(state, {}) } catch (err) { failure = err }
+        expect(failure.code).to.equal('EEXIST')
+        expect(state.fs.files.get(defaultsPath).text).to.equal('pre-existing')
+        expect(state.events).to.not.include('defaults-unlink')
+    })
+
     it('spawns the host dump with a temporary mode-600 defaults file and no password argv', async function () {
         const state = harness()
         expect(await quietReset(state, {})).to.equal(true)
@@ -303,6 +324,17 @@ describe('reset hub-checkpoints external MariaDB safeguards', function () {
 })
 
 describe('reset hub-checkpoints external MariaDB mirror scope', function () {
+    it('refuses every unmatched requested mirror before querying or mutating targets', async function () {
+        const state = harness({ extraMirrors: ['dogecoin-mainnet'] })
+        let failure
+        try {
+            await quietReset(state, { mirrorChains: 'bitcoin:mainnet,litecoin:testnet' })
+        } catch (err) { failure = err }
+        expect(failure.message).to.include('litecoin:testnet')
+        expect(state.nativeCalls).to.deep.equal([])
+        expect(state.events.filter(event => /^(?:stop|start|rebuild):/.test(event))).to.deep.equal([])
+    })
+
     it('--mirror-chains limits indexers and databases while retaining the scoped explorer', async function () {
         const state = harness({ extraMirrors: [
             'dogecoin-mainnet', 'litecoin-mainnet', 'bitcoin-testnet'

@@ -315,13 +315,19 @@ describe('BootstrapNodeTipGuard', function () {
 
         it('is unknown without archive metadata and does not ask the node at all', async function () {
             const node = sinon.stub().resolves({ blocks: 1 })
+            const reader = sinon.stub().resolves(null)
             const r = await guard.assessNodeTipForRestore({ coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x' }, {
-                readBootstrapArchiveMeta: async () => null, readCoinNodeChainInfo: node
+                readBootstrapArchiveMeta: reader, readCoinNodeChainInfo: node
             })
             expect(r.verdict).to.equal('unknown')
             expect(r.refuse).to.equal(false)
             expect(node.called).to.equal(false)
-            expect(logs.join('\n')).to.match(/^Note: the archive carries no end height/m)
+            expect(r.detail).to.not.include('published before bootstrap.json existed')
+            const supplied = await guard.assessNodeTipForRestore(
+                { coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x', archiveMeta: null }, { readBootstrapArchiveMeta: reader, readCoinNodeChainInfo: node })
+            expect(supplied.verdict).to.equal('unknown')
+            expect(supplied.detail).to.include('published before bootstrap.json existed')
+            expect(reader.calledOnce).to.equal(true)
         })
 
         it('is unknown when the node cannot be asked, carrying the reason, and never throws', async function () {
@@ -353,6 +359,19 @@ describe('BootstrapNodeTipGuard', function () {
             expect(r.detail).to.include('(unverified)')
             expect(r.detail).to.not.include(injected)
             expect(logs.join('\n')).to.not.include('Bootstrap installed')
+        })
+
+        it('uses supplied authenticated metadata instead of rereading the archive', async function () {
+            const reader = sinon.stub().resolves(null)
+            const r = await guard.assessNodeTipForRestore({
+                coin: 'bitcoin', network: 'mainnet', module: DECODER, archivePath: '/x',
+                archiveMeta: { format: 1, module: DECODER, coin: 'bitcoin', network: 'mainnet', height: 500 }
+            }, {
+                readBootstrapArchiveMeta: reader,
+                readCoinNodeChainInfo: async () => ({ blocks: 100, initialblockdownload: false })
+            })
+            expect(r.verdict).to.equal('behind-refuse')
+            expect(reader.called).to.equal(false)
         })
 
         it('survives a metadata reader that throws', async function () {

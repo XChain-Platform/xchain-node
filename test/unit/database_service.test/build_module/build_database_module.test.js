@@ -337,7 +337,7 @@ describe('DatabaseService', function () {
 
                 const runArgs = findDockerRunArgs(stubs.execFileAsync)
                 expect(runArgs, 'docker run call not found').to.not.be.null
-                expect(runArgs).to.include('--innodb-buffer-pool-size=1G')
+                expect(runArgs).to.include('--innodb-buffer-pool-size=' + require('../../../../src/services/database_service/buffer_pool_size').defaultBufferPoolSize())
                 // max-connections is deliberately NOT omitted when unset: it falls back to
                 // the 1000 default (see the saturation-guard test above).
                 expect(runArgs).to.include('--max-connections=1000')

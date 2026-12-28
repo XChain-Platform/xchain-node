@@ -170,6 +170,9 @@
     "test/unit/module_operations.test/20_update_partial_outcome.test.js": "test/unit/module_operations.test/update/20_update_partial_outcome.test.js"
   },
   "titles": {
+    "test/unit/config_service.test/hub_failover.test.js": {
+      "ConfigService indexer hub failover environment removes an old per-coin pinned feed URL when host seed mode is set": "ConfigService indexer hub failover environment keeps a per-coin pinned feed URL when host seed mode includes it"
+    },
     "test/unit/migration_precondition_service.test/05_from_genesis_v0200_reset_predicates.test.js": {
       "from-genesis v0.20.0 reset predicates evaluates all 21 generated predicates and finds the 19 v0.19.0 rows satisfied by the reset schema": "from-genesis v0.20.0 reset predicates evaluates all 22 generated predicates and finds the 19 v0.19.0 rows satisfied by the reset schema",
       "from-genesis v0.20.0 reset predicates evaluates all 21 generated predicates and finds none satisfied by an unmigrated schema": "from-genesis v0.20.0 reset predicates evaluates all 22 generated predicates and finds none satisfied by an unmigrated schema"
@@ -235,8 +238,12 @@
       "ReleaseManifestService resolveInstallTarget() falls back to the default branch when the lookup fails outright": "ReleaseManifestService resolveInstallTarget() fails closed on a thrown lookup error even when a branch fallback is allowed"
     },
     "test/unit/security/configuration/dependency_advisories.test.js": {
-      "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 10.2.5": "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 11.0.9",
-      "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 10.2.5": "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 11.0.9"
+      "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 10.2.5": "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 11.0.10",
+      "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 10.2.5": "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 11.0.10",
+      "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 11.0.9": "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins minimatch at or above 11.0.10",
+      "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 11.0.9": "Security: remediated dependency advisories @regression @tier4 ADV-2: every minimatch entry in package-lock.json is at or above 11.0.10",
+      "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins axios at or above 1.18.0": "Security: remediated dependency advisories @regression @tier4 ADV-1: package.json pins axios at or above 1.22.0",
+      "Security: remediated dependency advisories @regression @tier4 ADV-2: every axios entry in package-lock.json is at or above 1.18.0": "Security: remediated dependency advisories @regression @tier4 ADV-2: every axios entry in package-lock.json is at or above 1.22.0"
     },
     "test/unit/validator_stake_service.test/stake_free_key_check.test.js": {
       "ValidatorStakeService free-key check refuses a withdrawn key on mainnet, where the gate is not armed": "ValidatorStakeService free-key check stakes again on mainnet once the withdrawn key has cooled down, the gate being armed from genesis"

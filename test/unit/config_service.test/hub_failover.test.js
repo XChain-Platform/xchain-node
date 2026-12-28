@@ -57,13 +57,13 @@ describe('ConfigService indexer hub failover environment', function () {
             'http://' + config.HUB_API_HOST + ':' + config.HUB_PORT)
     })
 
-    it('removes an old per-coin pinned feed URL when host seed mode is set', async function () {
-        process.env.HUB_SEED_URLS = 'default'
+    it('keeps a per-coin pinned feed URL when host seed mode includes it', async function () {
+        process.env.HUB_SEED_URLS = 'default,http://old-feed.example:10002'
         const config = await makeServiceWithConfig('HUB_API_URL=http://old-feed.example:10002\n')
             .getDefaultConfig('xchain-indexer', 'litecoin', 'testnet')
 
-        expect(config.HUB_SEED_URLS).to.equal('default')
-        expect(config).not.to.have.property('HUB_API_URL')
+        expect(config.HUB_SEED_URLS).to.equal('default,http://old-feed.example:10002')
+        expect(config.HUB_API_URL).to.equal('http://old-feed.example:10002')
         expect(config.HUB_CONFIG_URL).to.equal('http://xchain-node-xchain-hub:10000')
     })
 

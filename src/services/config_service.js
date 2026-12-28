@@ -155,6 +155,7 @@ async function readCoinConfig(defaultConfig, coin, network, defaultValues, modul
         for await (const line of rlLocal) sidecars.readSidecarConfigLine(sidecarConfig, line)
         sidecars.mergeSidecarConfig(defaultConfig, sidecarConfig, localFilePath)
     }
+    database.validateHubApiSelection(defaultConfig, defaultValues, network)
     if (mainFileHasCreds) sidecars.migrateMainCredentials(defaultConfig, configFilePath, localFilePath)
     sidecars.generateRpcCredentials(defaultConfig, localFilePath)
     if (await database.dbPasswordCanRotate()) database.generateDatabaseCredentials(defaultConfig, localFilePath)

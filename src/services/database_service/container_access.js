@@ -26,11 +26,13 @@ let { PING_SQL } = require('../../db/connectivity')
 let { getDockerContainerImageName, validatePort } = require('../config_service')
 let { getStatusFromContainer, probeContainerPresenceByName } = require('../docker_service')
 let config = require('../../config')
+let { getLogger } = require('../../observability/logger')
+let logger = getLogger()
 
 const nativeExecFile = execFile
 function configureDependencies(dependencies) {
     if (dependencies.execFile === nativeExecFile) return
-    ;({ execFile, execFileAsync, DB_MODULE_NAME, sleep, dockerMariadbArgs, mariadbEnv, PING_SQL, getDockerContainerImageName, validatePort, getStatusFromContainer, probeContainerPresenceByName, config } = dependencies)
+    ;({ execFile, execFileAsync, DB_MODULE_NAME, sleep, dockerMariadbArgs, mariadbEnv, PING_SQL, getDockerContainerImageName, validatePort, getStatusFromContainer, probeContainerPresenceByName, config, getLogger, logger } = dependencies)
 }
 
 
@@ -121,6 +123,34 @@ async function checkIfDatabaseIsReady(user, userPassword, database = null, { tri
     return false
 }
 
+function databaseAnswered(err) {
+    const detail = String((err && (err.stderr || err.message)) || err || '')
+    return /Access denied|ERROR (?:1045|1698|1049)|Unknown database/i.test(detail)
+}
+
+async function waitForDatabaseServer({ tries = 10, retryDelay = 10000 } = {}) {
+    let announced = false
+    for (let attempt = 0; attempt < tries; attempt++) {
+        const containerId = await getDatabaseContainerId()
+        if (containerId) {
+            try {
+                await execFileAsync('docker', [
+                    'exec', containerId, 'mariadb-admin', '--connect-timeout=5', 'ping'
+                ], { env: config.childProcessEnv(), timeout: 15000 })
+                return true
+            } catch (err) {
+                if (databaseAnswered(err)) return true
+            }
+        }
+        if (!announced) {
+            logger.info(`MariaDB is not accepting connections yet (still starting); waiting up to ${Math.ceil(tries * retryDelay / 1000)}s`)
+            announced = true
+        }
+        if (attempt + 1 < tries) await sleep(retryDelay)
+    }
+    return false
+}
+
 // How long a FRESH datadir gets to accept its first root login: 60 x 5 s. The
 // image initialises the datadir and restarts its server before it listens, which
 // on a busy disk ran past the 10 x 10 s wait of the first caller to touch it, and
@@ -136,4 +166,4 @@ async function waitForFirstBoot(containerName, mariadbRootPassword) {
         " min of starting; check `docker logs " + containerName + "` and re-run install")
 }
 
-module.exports = { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, FIRST_BOOT_READY, getDatabaseContainerId, getDatabaseContainerPresence, getDatabaseHostPort, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, waitForFirstBoot, configureDependencies }
+module.exports = { XCHAIN_NODE_DB_HOST, XCHAIN_NODE_DB_DEFAULT_PORT, FIRST_BOOT_READY, getDatabaseContainerId, getDatabaseContainerPresence, getDatabaseHostPort, checkIfDatabaseModuleExists, checkIfDatabaseIsReady, waitForDatabaseServer, waitForFirstBoot, configureDependencies }

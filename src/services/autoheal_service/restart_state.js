@@ -41,6 +41,9 @@ const DEFAULT_COOLDOWN_CEILING_MS = 6 * 60 * 60 * 1000
 // via XCHAIN_NODE_HEALTH_START_PERIOD_<SERVICE> should widen
 // XCHAIN_NODE_AUTOHEAL_PROBATION_MS to match.
 const DEFAULT_RESTART_PROBATION_MS = 150 * 1000
+// An opted-in unattended pass tries a stopped container at most this many
+// times. A person can still request one immediate attempt with --resume-stopped.
+const DEFAULT_STOPPED_RESUME_MAX_ATTEMPTS = 3
 
 const STATE_DIR_NAME  = '.xchain-node'
 const STATE_FILE_NAME = 'autoheal-state.json'
@@ -72,7 +75,14 @@ function restartBackoffMs(attempts, cooldownMs, ceilingMs) {
     return Math.min(cooldownMs * Math.pow(2, attempts - 1), ceilingMs)
 }
 
-const EMPTY_STATE = () => ({ restarts: {}, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: {} })
+function restartStampMs(now, wallStart) {
+    if (!Number.isFinite(wallStart)) return now
+    return now + Math.max(0, Date.now() - wallStart)
+}
+
+const EMPTY_STATE = () => ({
+    restarts: {}, unhealthySince: {}, restartCount: {}, stoppedByAutoheal: {}, resumeFailures: {}
+})
 let corruptFileSequence = 0
 
 // Keep an unreadable state file for inspection and say so. Without this the pass
@@ -97,7 +107,8 @@ function readState(stateFile) {
     //   restarts:       { <containerId>: <epoch ms of last autoheal restart> },
     //   unhealthySince: { <containerId>: <epoch ms this unhealthy episode began> },
     //   restartCount:   { <containerId>: <restarts since this container last was healthy> },
-    //   stoppedByAutoheal: { <containerId>: true from before autoheal stops it until its start succeeds }
+    //   stoppedByAutoheal: { <containerId>: true from before autoheal stops it until its start succeeds },
+    //   resumeFailures: { <containerId>: { count, lastAttemptMs } }
     // }
     let raw
     try {
@@ -133,6 +144,9 @@ function readState(stateFile) {
     }
     if (typeof parsed.stoppedByAutoheal !== 'object' || parsed.stoppedByAutoheal === null) {
         parsed.stoppedByAutoheal = {}
+    }
+    if (typeof parsed.resumeFailures !== 'object' || parsed.resumeFailures === null) {
+        parsed.resumeFailures = {}
     }
     return parsed
 }
@@ -220,9 +234,11 @@ module.exports = {
     DEFAULT_COOLDOWN_MS,
     DEFAULT_COOLDOWN_CEILING_MS,
     DEFAULT_RESTART_PROBATION_MS,
+    DEFAULT_STOPPED_RESUME_MAX_ATTEMPTS,
     getStateFilePath,
     parsePositiveIntEnv,
     restartBackoffMs,
+    restartStampMs,
     readState,
     writeState,
     getUnhealthySinceMs,

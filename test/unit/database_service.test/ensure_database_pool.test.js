@@ -31,11 +31,11 @@ describe('DatabaseService', function () {
             stubs.loadCredentials.returns({ user: 'testuser', password: 'test-pass', database: 'xchain_node' })
             // execFileAsync calls: inspect (checkIfDatabaseIsReady for existing creds),
             // then docker port (getDatabaseHostPort)
-            stubs.execFileAsync
-                .onCall(0).resolves({ stdout: VALID_CONTAINER_ID + '\n' })  // inspect in getDatabaseContainerId
-                .onCall(1).resolves({ stdout: VALID_CONTAINER_ID + '\n' })  // inspect in checkIfDatabaseIsReady
-                .onCall(2).resolves({ stdout: 'OK' })                        // mariadb SELECT 1 → ready
-                .resolves({ stdout: '0.0.0.0:13306\n' })                    // docker port
+            stubs.execFileAsync.callsFake((cmd, args) => {
+                if (args.includes('inspect')) return Promise.resolve({ stdout: VALID_CONTAINER_ID + '\n' })
+                if (args.includes('port')) return Promise.resolve({ stdout: '0.0.0.0:13306\n' })
+                return Promise.resolve({ stdout: 'OK' })
+            })
             const ds = loadDatabaseService(stubs)
             await ds.ensureDatabasePool()
             expect(stubs.db.createDatabase.calledOnce).to.be.true
