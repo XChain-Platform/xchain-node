@@ -15,7 +15,8 @@ on:
     # so the merge commit a release tag points at has its own green run.
     branches: [master, develop]
   pull_request:
-    branches: [master, develop]
+    # The release manifest reaches release/** by pull request and needs its checks there.
+    branches: [master, develop, "release/**"]
 
 jobs:
   module-resolution:

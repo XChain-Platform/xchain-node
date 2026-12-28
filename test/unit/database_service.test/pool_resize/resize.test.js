@@ -37,29 +37,33 @@ function expectOldDatabaseBack(docker) {
     for (const name of [INDEXER, SERVICE_HUB]) expect(docker.find(name).State.Status, name).to.equal('running')
 }
 
-describe('db pool resize: a successful run', function () {
-    it('changes only the pool size and keeps the old container stopped', async function () {
-        const { docker, result, output } = await run()
-        expect(result.ok, output).to.equal(true)
-        const db = docker.find(DB)
-        expect(db).to.not.equal(docker.original)
-        expect(db.Config.Cmd).to.deep.equal(['--max-connections=500', '--innodb-buffer-pool-size=8G'])
-        expect(db.Image).to.equal(IMAGE_ID)
-        expect(db.Config.Env).to.deep.equal(docker.original.Config.Env)
-        expect(db.HostConfig).to.deep.equal({ ...docker.original.HostConfig, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 } })
-        expect(Object.keys(db.NetworkSettings.Networks)).to.deep.equal(['xchain-node', 'xchain-node-bitcoin-mainnet'])
-        expect(docker.original.Name).to.match(/-pre-resize-/)
-        expect(docker.original.State.Status).to.equal('exited')
-        expect(docker.original.HostConfig.RestartPolicy.Name).to.equal('no')
-    })
+async function changesOnlyPoolSize() {
+    const { docker, result, output } = await run()
+    expect(result.ok, output).to.equal(true)
+    const db = docker.find(DB)
+    expect(db).to.not.equal(docker.original)
+    expect(db.Config.Cmd).to.deep.equal(['--max-connections=500', '--innodb-buffer-pool-size=8G'])
+    expect(db.Image).to.equal(IMAGE_ID)
+    expect(db.Config.Env).to.deep.equal(docker.original.Config.Env)
+    expect(db.HostConfig).to.deep.equal({ ...docker.original.HostConfig, RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 } })
+    expect(Object.keys(db.NetworkSettings.Networks)).to.deep.equal(['xchain-node', 'xchain-node-bitcoin-mainnet'])
+    expect(docker.original.Name).to.match(/-pre-resize-/)
+    expect(docker.original.State.Status).to.equal('exited')
+    expect(docker.original.HostConfig.RestartPolicy.Name).to.equal('no')
+}
 
-    it('stops the writers before the database and starts them after it is ready', async function () {
-        const { docker } = await run()
-        for (const name of [INDEXER, SERVICE_HUB]) {
-            expect(position(docker, 'stop', name), name).to.be.within(0, position(docker, 'stop', DB) - 1)
-            expect(position(docker, 'start', name), name).to.be.above(position(docker, 'start', DB))
-        }
-    })
+async function stopsWritersAroundDatabase() {
+    const { docker } = await run()
+    for (const name of [INDEXER, SERVICE_HUB]) {
+        expect(position(docker, 'stop', name), name).to.be.within(0, position(docker, 'stop', DB) - 1)
+        expect(position(docker, 'start', name), name).to.be.above(position(docker, 'start', DB))
+    }
+}
+
+describe('db pool resize: a successful run', function () {
+    it('changes only the pool size and keeps the old container stopped', changesOnlyPoolSize)
+
+    it('stops the writers before the database and starts them after it is ready', stopsWritersAroundDatabase)
 
     it('leaves coin nodes and containers that hold no database connection alone', async function () {
         const { docker } = await run()
