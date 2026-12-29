@@ -29,7 +29,7 @@ const {
     REBUILD_TABLE, databaseTool, dockerName, queryCount
 } = require('./reset_hub_checkpoint_database')
 const {
-    checkpointPlan, parseContainerList, parseMirrorChains, prepareCheckpointTargets, railStacks
+    live, checkpointPlan, parseContainerList, parseMirrorChains, prepareCheckpointTargets, railStacks
 } = require('./reset_hub_checkpoint_targets')
 const { writeCheckpointBackup } = require('./reset_hub_checkpoint_backup')
 
@@ -38,7 +38,6 @@ const HUB_CHECKPOINT_TABLES = Object.freeze([
 ])
 const MIRROR_CHECKPOINT_TABLE = 'state_checkpoints'
 const CAPABILITY_TABLE = 'capability_snapshots'
-const DOWN_STATES = new Set(['created', 'dead', 'exited'])
 
 const hubCheckpointDefaults = {
     execFileAsync: promisify(execFile),
@@ -61,10 +60,6 @@ const hubCheckpointDefaults = {
     NODE_PREFIX: config.NODE_PREFIX,
     HUB_MODULE_NAME: config.HUB_MODULE_NAME,
     INDEXER_MODULE_NAME: config.XChainService.XCHAIN_INDEXER
-}
-
-function live(container) {
-    return !DOWN_STATES.has(String(container.State || '').toLowerCase())
 }
 
 function resetTables(withCapabilities, withValidatorState = false) {

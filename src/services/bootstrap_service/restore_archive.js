@@ -40,11 +40,9 @@ let {
 const { BootstrapIntegrityError } = require('./archive_signing')
 let { assessNodeTipForRestore } = require('../bootstrap_node_tip_guard')
 const trackerRestore = require('./tracker_restore')
-let {
-    readBootstrapArchiveMeta, parseBootstrapMeta, compareArchiveIdentity,
-    BOOTSTRAP_META_MEMBER, META_MAX_BYTES
-} = require('../bootstrap_archive_meta')
+let { readBootstrapArchiveMeta, parseBootstrapMeta, compareArchiveIdentity, BOOTSTRAP_META_MEMBER, META_MAX_BYTES } = require('../bootstrap_archive_meta')
 let { startProgress, getWorkDir } = require('./workspace')
+const { assertContainerHasHubSource } = require('../mainnet_hub_source')
 const { getLogger } = require('../../observability/logger')
 let logger = getLogger()
 
@@ -304,6 +302,8 @@ async function prepareMariaRestore(coin, network, module, fileName, options) {
         // the restore rather than wiping the DB under a running service.
         const serviceContainerId = await db.getModuleContainerStrict(module, coin, network)
         if (serviceContainerId) {
+            // This container is started again below, so it is checked while nothing is stopped or dropped.
+            await assertContainerHasHubSource({ module, coin, network }, serviceContainerId, { execFileAsync })
             logger.info(`Stopping ${module} container...`)
             await stopModuleContainer(stopContainer, module, coin, network, serviceContainerId, undefined, getContainerStopSettings)
         }

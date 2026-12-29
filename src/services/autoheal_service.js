@@ -75,7 +75,7 @@ const { inspectErrorText, recordInspectFailure, logPassSummary, autohealExitCode
 const {
     classifyIndexerRecovery, defaultReadIndexerStatus, indexerRecoveryVerdict, skipNonUnhealthy
 } = require('./autoheal_service/indexer_recovery.js')
-const { stoppedContainerPolicy, handleAutohealStopped } = require('./autoheal_service/stopped_resume.js')
+const { stoppedContainerPolicy, handleAutohealStopped, assertCandidateHubSource } = require('./autoheal_service/stopped_resume.js')
 const { getLogger } = require('../observability/logger');
 const logger = getLogger();
 
@@ -241,6 +241,14 @@ async function restartEligibleCandidate(candidate, since, timing, state, result,
     const { module, coin, network, containerId, label } = candidate
     const attempts = prepareCandidateRestart(candidate, since, timing, state, result, dryRun, now)
     if (attempts === null) return
+    try {
+        assertCandidateHubSource(candidate)
+    } catch (err) {
+        // Left running: this pass neither stops it nor starts it again.
+        result.failed.push({ module, coin, network, containerId, reason: String(err) })
+        logger.error(`autoheal: did not restart ${label}: ${err}`)
+        return
+    }
     state.stoppedByAutoheal[containerId] = true
     try {
         writeState(stateFile, state)

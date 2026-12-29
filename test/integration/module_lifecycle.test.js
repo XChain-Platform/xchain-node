@@ -335,6 +335,7 @@ describe('Integration: Module Lifecycle (LevelDB state)', function () {
             await env.insertModule('xchain-indexer', 'bitcoin', 'mainnet', containerId)
 
             const moduleOps = proxyquire('../../src/operations/module_operations', {
+                'child_process': TestEnv.dockerAnswering(['HUB_SEED_URLS=http://records.invalid']),
                 '../services/docker_service': {
                     // A restart is a budgeted stop then a start, never a bare docker restart
                     restartContainer: async () => { throw new Error('restart must not use a bare docker restart') },
@@ -354,8 +355,7 @@ describe('Integration: Module Lifecycle (LevelDB state)', function () {
                 }
             })
 
-            const serviceList = { 'bitcoin': { 'mainnet': ['xchain-indexer'] } }
-            await moduleOps.restartModules(serviceList)
+            await moduleOps.restartModules({ 'bitcoin': { 'mainnet': ['xchain-indexer'] } })
 
             expect(restartedIds).to.have.length(1)
             expect(restartedIds[0]).to.equal(containerId)

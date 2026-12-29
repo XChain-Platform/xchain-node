@@ -29,6 +29,7 @@ const {
 const { getStatusFromContainer }         = require('./docker_service')
 const { checkRemoteNodeVersion, getLocalNodeVersion, getContainerNodeVersion, getLocalModuleVersion, getContainerModuleVersion } = require('./version_service')
 const { redactSecrets }                  = require('../utils/helpers')
+const { tolerateHubRefusal } = require('./hub_service/push_refusal')
 // Destructured where they are used, so each call reads the export at that moment.
 const childProcess                       = require('child_process')
 const nodeUtil                           = require('util')
@@ -83,7 +84,13 @@ async function statusChanged() {
     const { updateExplorer } = peers.explorerService
 
     let firstErr = null
-    try { await updateHub() }      catch (err) { firstErr = err }
+    try {
+        await updateHub()
+    } catch (err) {
+        // A hub this run replaces may refuse; still attach the shared containers it skipped.
+        if (!tolerateHubRefusal(err, redactSecrets)) firstErr = err
+        else try { await updateHub({ skipConfigPush: true }) } catch (attachErr) { firstErr = attachErr }
+    }
     try { await updateExplorer() } catch (err) { if (!firstErr) firstErr = err }
     if (firstErr) throw firstErr
 }

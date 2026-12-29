@@ -27,7 +27,7 @@ const execFileAsync = promisify(execFile)
 const { NODE_MODULE_NAME, DB_MODULE_NAME, HUB_MODULE_NAME, EXPLORER_MODULE_NAME, SYNC_MODULE_NAME, XChainService, SEP, dataDir, EXTERNAL_DB, Coin, CoinTickerSymbol, Network, DEFAULT_MODULE_BRANCH } = require('../config')
 const { db }                 = require('../state')
 const { sleep }              = require('../utils/helpers')
-const { getDockerContainerImageName, getUtxoTrackerVolumeName, getDockerNetwork } = require('../services/config_service')
+const { getDockerContainerImageName, getUtxoTrackerVolumeName, getDockerNetwork, getDefaultConfig } = require('../services/config_service')
 const { createDockerNetwork, probeContainerPresenceByName, stopContainer, stopContainerByName, startContainer, restartContainer, execContainer, shellContainer, logContainer, startDockerMonitor, waitContainer, saveContainerLogs, getContainerBindMounts, getContainerStopSettings, removeContainer } = require('../services/docker_service')
 const { stopModuleContainer, restartModuleContainer } = require('../services/stop_budget_service')
 const { buildDatabaseModule, resetDatabases, clearHubPriceIngestWatermark, resolveNamedDatabaseTarget, purgeHubCrossChainRows, manualHubCrossChainPurgeStatements, getDatabaseContainerId, pingExternalDatabase, askMariadbRootPassword } = require('../services/database_service')
@@ -35,6 +35,7 @@ const { getModuleBranch, installModule, uninstallModule } = require('../services
 const { assertHubNotBehind } = require('../services/skew_guard_service')
 const { assertRequiredMigrationsApplied } = require('../services/migration_precondition_service')
 const { statusChanged } = require('../services/status_service')
+const { assertInstallHasHubSource } = require('../services/mainnet_hub_source')
 const { reindexAffectedModules, recordReindex } = require('../services/bootstrap_republish_ledger')
 const config = require('../config')
 
@@ -58,6 +59,7 @@ const updateOperations    = require('./module_operations/update_modules')
 const recreateOperations  = require('./module_operations/recreate_modules')
 const uninstallOperations = require('./module_operations/uninstall_modules')
 const moduleControls      = require('./module_operations/module_controls')
+const resetRestart        = require('./module_operations/reset_restart')
 const resetOperations     = require('./module_operations/reset_modules')
 
 const updateAllProgress = new AsyncLocalStorage()
@@ -125,6 +127,7 @@ async function installModules(servicesList, ref = null, preResolvedTarget = null
         const target = await installTargetService.resolveUpdateTarget()
         if (target.kind === 'branch') installRef = target.ref
     }
+    await assertInstallHasHubSource(servicesList, { db, getDefaultConfig })
     return sharedServices.installModules(servicesList, installRef, preResolvedTarget)
 }
 
@@ -186,7 +189,8 @@ updateOperations.configure(dependencies)
 recreateOperations.configure(dependencies)
 uninstallOperations.configure(dependencies)
 moduleControls.configure(dependencies)
-dependencies.restartResetModules = moduleControls.restartResetModules
+resetRestart.configure(dependencies)
+dependencies.restartResetModules = resetRestart.restartResetModules
 resetOperations.configure(dependencies)
 
 module.exports = {

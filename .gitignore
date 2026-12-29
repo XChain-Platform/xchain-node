@@ -47,3 +47,5 @@ coverage/
 # Validator identity, coin wallets and the DOGE signer written by `validator init`.
 # Private keys live here (signing.key, wallets.env, signer/.env): never a repo artifact.
 config/validator/
+# Capability file of a plain (non-validator) mainnet hub, written at its first deploy.
+config/hub-capabilities/

@@ -147,6 +147,9 @@ describe('Regression Suite', function () {
             const restartedIds = []
             const stoppedWith = []
             const moduleOps = proxyquire('../../../src/operations/module_operations', {
+                // The container names a complete hub source, whether or not docker is installed here.
+                'child_process': { execFile: (cmd, args, ...rest) =>
+                    rest[rest.length - 1](null, JSON.stringify(['HUB_SEED_URLS=http://records.invalid']), '') },
                 '../services/docker_service': {
                     // A restart is a budgeted stop then a start, never a bare docker restart
                     restartContainer: async () => { throw new Error('restart must not use a bare docker restart') },

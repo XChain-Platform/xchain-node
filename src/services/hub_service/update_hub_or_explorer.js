@@ -25,6 +25,7 @@ const { readContainerEnv } = require('../db_credential_drift')
 const HubConnector = require('../hub_connector.js')
 const ExplorerConnector = require('../explorer_connector.js')
 const dockerService = require('../docker_service')
+const { HUB_REFUSAL_PREFIX, noteHubAccepted, noteRetriesSpent, refusalEndsPush } = require('./push_refusal')
 const { buildHubModuleConfig, buildCheckpointConfig, isCheckpointSelfSyncEnabled } = require('./hub_module_config.js')
 const { getLogger } = require('../../observability/logger');
 const logger = getLogger();
@@ -182,6 +183,11 @@ function permanentRefusalHint(statuses) {
     return "The config payload exceeds the hub's 100 KB request limit; retrying cannot help."
 }
 
+function permanentRefusal(module, lastErr, statuses, redactSecrets) {
+    return "There was a problem trying to update a config in the " + module + " module" +
+        (lastErr ? " (last error: " + redactSecrets(lastErr) + ")" : "") + ". " + permanentRefusalHint(statuses)
+}
+
 async function pushHubConfig(module, moduleConnector, jsonConfig, dependencies) {
     const { sleep, redactSecrets, logger } = dependencies
     const now = dependencies.now || Date.now
@@ -195,11 +201,15 @@ async function pushHubConfig(module, moduleConnector, jsonConfig, dependencies) 
     // misdirection cost real debugging time: the true cause was in the
     // container's own log, not here.
     let lastErr = null
+    // Keep the hub's own answer: an attempt cut off by the budget must not hide it.
+    let lastRefusal = null
     const giveUp = () => "There was a problem trying to update a config in the " + module + " module" +
-        (lastErr ? " (last error: " + redactSecrets(lastErr) + "; if this is a connection failure, check `docker logs` for the module - the service is not starting)" : "")
+        (lastErr ? " (last error: " + redactSecrets(lastErr) + "; if this is a connection failure, check `docker logs` for the module - the service is not starting)" : "") +
+        (lastRefusal && lastRefusal !== lastErr ? " The hub's last answer was: " + redactSecrets(lastRefusal) : "")
+    const spent = () => { noteRetriesSpent(lastRefusal); return giveUp() }
     while (!hubUpdated) {
         const remaining = HUB_CONFIG_WALL_MS - (now() - startedAt)
-        if (remaining <= 0) throw giveUp()
+        if (remaining <= 0) throw spent()
         let attemptErr = null
         try {
             hubUpdated = await moduleConnector.updateConfig(jsonConfig, { budgetMs: remaining })
@@ -220,18 +230,16 @@ async function pushHubConfig(module, moduleConnector, jsonConfig, dependencies) 
                 attemptErr = moduleConnector.lastFailures.join('; ')
             }
             lastErr = attemptErr
+            if (String(attemptErr).includes(HUB_REFUSAL_PREFIX)) lastRefusal = attemptErr
         }
 
         if (hubUpdated) break
-        if (permanentStatuses.length) {
-            throw "There was a problem trying to update a config in the " + module + " module" +
-                (lastErr ? " (last error: " + redactSecrets(lastErr) + ")" : "") + ". " +
-                permanentRefusalHint(permanentStatuses)
-        }
+        if (refusalEndsPush(attemptErr)) throw giveUp()
+        if (permanentStatuses.length) throw permanentRefusal(module, lastErr, permanentStatuses, redactSecrets)
         tries--
         // Out of retries: give up, naming the last concrete error instead of a generic failure.
         if (tries <= 0 || now() - startedAt >= HUB_CONFIG_WALL_MS) {
-            throw giveUp()
+            throw spent()
         }
         logger.info("There was a problem trying to update a config in the " + module + " module" +
             (lastErr ? " (" + redactSecrets(lastErr) + ")" : "") + ". Trying again in " +
@@ -265,6 +273,7 @@ async function updateHubOrExplorer(module, dependencies = configuredDependencies
         await writeExplorerConfig(module, jsonConfig, dependencies)
     } else {
         await pushHubConfig(module, moduleConnector, jsonConfig, dependencies)
+        noteHubAccepted()
     }
 
     return true

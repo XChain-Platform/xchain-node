@@ -176,6 +176,21 @@ describe('hub config push permanent refusals', function () {
     })
 })
 
+describe('hub config push refusal text', function () {
+    it('keeps the last-error suffix when the redactor returns an empty text', async function () {
+        const updateConfig = sinon.spy(async function () {
+            this.lastFailures = ['HTTP 401 ERR_BAD_REQUEST']
+            this.lastFailureStatuses = [401]
+            return false
+        })
+
+        await assert.rejects(
+            updateHubOrExplorer('xchain-hub', { ...deps({ updateConfig }), redactSecrets: () => '' }),
+            err => String(err).includes('xchain-hub module (last error: ). The hub refused')
+        )
+    })
+})
+
 describe('hub config push retry controls', function () {
     for (const status of [429, 503]) {
         it('keeps retrying HTTP ' + status, async function () {

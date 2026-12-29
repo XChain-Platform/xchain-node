@@ -80,9 +80,9 @@ function externalContainers(extraMirrors) {
 function externalEnvironments() {
     return {
         'rail-xchain-hub-id': ['HUB_DB_NAME=Rail_Hub'],
-        'rail-bitcoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Bitcoin_Mainnet_Indexer'],
-        'rail-dogecoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Dogecoin_Mainnet_Indexer'],
-        'rail-litecoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Litecoin_Mainnet_Indexer'],
+        'rail-bitcoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Bitcoin_Mainnet_Indexer', HUB_SOURCE],
+        'rail-dogecoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Dogecoin_Mainnet_Indexer', HUB_SOURCE],
+        'rail-litecoin-mainnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Litecoin_Mainnet_Indexer', HUB_SOURCE],
         'rail-bitcoin-testnet-xchain-indexer-id': ['INDEXER_DB_NAME=Rail_Bitcoin_Testnet_Indexer']
     }
 }
@@ -152,6 +152,9 @@ function dumpSpawner(fs, events, spawnCalls, failDump) {
         return completedProcess(output, failDump ? 2 : 0, failDump ? 'forced dump failure' : '')
     }
 }
+
+// The mainnet indexers name a complete hub source, as every one that may run does.
+const HUB_SOURCE = 'HUB_SEED_URLS=http://records.invalid'
 
 function harness({ extraMirrors = [], failDump = false, countOverrides = {} } = {}) {
     const events = []

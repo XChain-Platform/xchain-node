@@ -43,7 +43,7 @@ function loadWithoutDogeRead(stubs) {
     return loadModuleService(stubs, undefined, {
         './config_service': {
             ...makeConfigServiceStub(),
-            getDefaultConfig: sinon.stub().resolves({ INDEXER_PORT: 3004, INDEXER_API_PORT: 3004 })
+            getDefaultConfig: sinon.stub().resolves({ INDEXER_PORT: 3004, INDEXER_API_PORT: 3004, HUB_SEED_URLS: 'default' })
         }
     })
 }

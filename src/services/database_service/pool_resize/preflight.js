@@ -7,6 +7,7 @@
 
 const { parseSizeBytes, configuredPoolBytes, endpointRefusals } = require('./container_spec')
 const { backupRefusals } = require('./backup_gate')
+const { assertInspectedHubSource } = require('../../mainnet_hub_source')
 
 const DATADIR = '/var/lib/mysql'
 const HOST_MEMORY_RESERVE_BYTES = 4 * 1024 ** 3
@@ -106,7 +107,17 @@ async function discoverWriters(engine, database) {
         else if (!NEVER_A_DB_CLIENT.test(container.Name)) unknown.add(container.Name.slice(1))
     }
     const list = [...writers.values()].map((c) => ({ id: c.Id, name: c.Name.slice(1), budget: writerBudgetSeconds(c) }))
-    return { writers: list, unknown: [...unknown] }
+    return { writers: list, unknown: [...unknown], refusals: [...writers.values()].flatMap(hubSourceRefusals) }
+}
+
+// The resize starts every writer again, and a mainnet indexer without a complete hub source must not be started.
+function hubSourceRefusals(container) {
+    try {
+        assertInspectedHubSource(container.Name, container.Config.Env, true)
+        return []
+    } catch (err) {
+        return ['hub source: ' + err.message]
+    }
 }
 
 function memoryRefusals(available, targetBytes, currentBytes) {
@@ -126,7 +137,8 @@ async function serverRefusals(engine, database, password, options) {
     const refusals = await backupRefusals({
         dir: options.backupDir, databases, maxAgeMinutes: options.backupMaxAgeMinutes, now: engine.now()
     })
-    const { writers, unknown } = await discoverWriters(engine, database)
+    const { writers, unknown, refusals: sourceRefusals } = await discoverWriters(engine, database)
+    refusals.push(...sourceRefusals)
     for (const peer of unknown) refusals.push(`client: ${peer} points at the database but is not a known writer`)
     const busy = (await engine.processNames(database.Id)).filter((name) => BUSY_PROCESSES.includes(name))
     if (busy.length) refusals.push('client: ' + busy.join(', ') + ' is running inside the database container')

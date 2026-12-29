@@ -16,6 +16,7 @@ const {
     restartBackoffMs,
     restartStampMs
 } = require('./restart_state')
+const { assertInspectedHubSource } = require('../mainnet_hub_source')
 const { getLogger } = require('../../observability/logger')
 const logger = getLogger()
 
@@ -66,6 +67,12 @@ async function handleAutohealStopped(candidate, state, result, pass, startContai
     return resumeStoppedContainer(candidate, state, result, { dryRun, now, wallStart: pass.wallStart, failure }, startContainer)
 }
 
+// A mainnet indexer created without a complete hub source is not started by a watchdog either.
+function assertCandidateHubSource({ module, coin, network, status }) {
+    const state = (status && status.State) || {}
+    assertInspectedHubSource(['', coin, network, module].join('-'), status && status.Config && status.Config.Env, state.Status === 'running')
+}
+
 async function resumeStoppedContainer(candidate, state, result, pass, startContainer) {
     const { module, coin, network, containerId, label } = candidate
     const { dryRun, now, wallStart, failure } = pass
@@ -74,6 +81,7 @@ async function resumeStoppedContainer(candidate, state, result, pass, startConta
         return { handled: true, changed: false }
     }
     try {
+        assertCandidateHubSource(candidate)
         await startContainer(containerId)
         delete state.stoppedByAutoheal[containerId]
         delete state.resumeFailures[containerId]
@@ -94,4 +102,4 @@ async function resumeStoppedContainer(candidate, state, result, pass, startConta
     }
 }
 
-module.exports = { stoppedContainerPolicy, handleAutohealStopped }
+module.exports = { stoppedContainerPolicy, handleAutohealStopped, assertCandidateHubSource }

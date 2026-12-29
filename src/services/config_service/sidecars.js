@@ -147,15 +147,15 @@ function hubSidecarPath() {
 }
 
 // Generate the shared hub API key on first use and keep it in the 0600 hub sidecar.
-// Never rotate an existing key because every hub client must retain the same value.
-// Return only path and generation status so callers cannot expose the key.
-async function ensureHubApiKey() {
+// Never rotate an existing key because every hub client must retain the same value; a
+// `known` key is stored instead of a new one. Return only path and generation status.
+async function ensureHubApiKey(known) {
     const sidecarPath = hubSidecarPath()
     const existing = await readSidecarValue(sidecarPath, "HUB_API_KEY")
     if (existing) return { path: sidecarPath, generated: false }
     // 32 bytes: the strength the runbook told operators to mint by hand.
-    upsertSidecarValues(sidecarPath, { HUB_API_KEY: crypto.randomBytes(32).toString('hex') })
-    return { path: sidecarPath, generated: true }
+    upsertSidecarValues(sidecarPath, { HUB_API_KEY: known || crypto.randomBytes(32).toString('hex') })
+    return { path: sidecarPath, generated: !known }
 }
 
 // Report presence without minting because adding a key would silently break keyless clients.

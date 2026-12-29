@@ -226,7 +226,7 @@ async function stopResetModules(context) {
                 + `${stoppedModules.length} already-stopped service(s).`)
         }
         if (restartFailures.length > 0) {
-            console.log(`  STILL DOWN, start by hand: ${restartFailures.join(', ')}`)
+            console.log(`  STILL DOWN, see the reason above: ${restartFailures.join(', ')}`)
         }
         return false
     }

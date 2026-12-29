@@ -12,6 +12,7 @@
 'use strict'
 
 const { resolveNodeVersionPin, normalizeNodeVersion } = require('../../services/node_service/node_version_pin.js')
+const { rebuildService } = require('../../services/hub_service/push_refusal.js')
 
 let DB_MODULE_NAME, HUB_MODULE_NAME, NODE_MODULE_NAME, SEP, SYNC_MODULE_NAME, assertHubNotBehind, assertRequiredMigrationsApplied, config, db, getModuleBranch, installModule, installTargetService, releaseManifestService, stateModule, validatorService, versionService, withInstallTarget
 
@@ -206,6 +207,11 @@ async function readModuleContainerForUpdate(outcome, continueOnRefusal, module, 
     }
 }
 
+// Rebuild through the refusal gate, which stops the run once the hub cannot be replaced.
+function rebuild(module, coin, network, run) {
+    return rebuildService({ module, coin, network }, () => db.getModuleContainerStrict(HUB_MODULE_NAME, '', ''), run)
+}
+
 async function updateModulesInto(outcome, servicesList, branch, { skipCurrentNode, quietNotInstalled, continueOnRefusal }) {
     for (const nextCoin in servicesList) {
         for (const nextNetwork in servicesList[nextCoin]) {
@@ -232,7 +238,7 @@ async function updateModulesInto(outcome, servicesList, branch, { skipCurrentNod
                         outcome.skipped.push({ module: nextModule, coin: nextCoin, network: nextNetwork, reason: 'current' })
                         continue
                     }
-                    const built = await installModule(nextModule, nextCoin, nextNetwork, true, null)
+                    const built = await rebuild(nextModule, nextCoin, nextNetwork, () => installModule(nextModule, nextCoin, nextNetwork, true, null))
                     recordInstallOutcome(outcome, built, nextModule, nextCoin, nextNetwork)
                 } else {
                     if (!moduleContainerId) {
@@ -255,7 +261,7 @@ async function updateModulesInto(outcome, servicesList, branch, { skipCurrentNod
                         const pin = resolveComponentRef(nextModule, moduleBranch)
                         if (!await passesUpdateGuards(outcome, continueOnRefusal, nextModule, nextCoin, nextNetwork, pin.ref)) continue
                         // moduleBranch MUST be threaded through: installModule re-clones the module on the remoteUpdate path (cloneGit with this `branch`), so a null branch here re-clones the default branch and clobbers the branch the operator asked for (the cause of `update <svc> <chain> <net> <branch>` silently deploying master). installModule does the clone, so no separate cloneGit is needed here.
-                        const rebuilt = await installModule(nextModule, nextCoin, nextNetwork, true, moduleContainerId, false, moduleBranch)
+                        const rebuilt = await rebuild(nextModule, nextCoin, nextNetwork, () => installModule(nextModule, nextCoin, nextNetwork, true, moduleContainerId, false, moduleBranch))
                         recordInstallOutcome(outcome, rebuilt, nextModule, nextCoin, nextNetwork)
                     } catch (err) {
                         await recordCredentialPartialOutcome(outcome, err, nextModule, nextCoin, nextNetwork, moduleContainerId)

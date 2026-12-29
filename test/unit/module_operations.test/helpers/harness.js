@@ -106,6 +106,8 @@ function makeStubs() {
         },
         resolveBlocksDir: sinon.stub().resolves(null),
         execFile: sinon.stub(),
+        // What docker answers for the env of any container: an indexer with a complete hub source.
+        containerEnv: ['HUB_SEED_URLS=http://records.invalid'],
         fs: {
             existsSync: sinon.stub().returns(false)
         },
@@ -210,7 +212,8 @@ function loadOperations(stubs, constantsOverrides = null) {
             reindexAffectedModules: stubs.republishLedger.reindexAffectedModules,
             recordReindex:          stubs.republishLedger.recordReindex
         },
-        'child_process': { execFile: stubs.execFile },
+        'child_process': { execFile: (cmd, args, ...rest) => args.includes('{{json .Config.Env}}')
+            ? rest[rest.length - 1](null, JSON.stringify(stubs.containerEnv), '') : stubs.execFile(cmd, args, ...rest) },
         'readline': stubs.readline,
         'fs': stubs.fs,
         'util': {

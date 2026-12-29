@@ -84,6 +84,7 @@ function makeChildProcess(record) {
             }
             return realExecFileAsync(file, args, options)
         }
+        if (args.includes('{{json .Config.Env}}')) return { stdout: '["HUB_SEED_URLS=http://records.invalid"]', stderr: '' }
         if (file === 'docker' && args[0] === 'inspect') return { stdout: 'sha256:tracker-image\n', stderr: '' }
         return { stdout: '', stderr: '' }
     }
