@@ -176,7 +176,7 @@ describe('CLI dispatch: commands that hold the lock through their action', funct
     })
 
     it('leaves the preCheck argument list at four for a command that is not a no-ref install', async function () {
-        for (const argv of [['reset', 'xchain-decoder'], ['update', 'xchain-hub'], ['install', 'xchain-hub', 'develop']]) {
+        for (const argv of [['reset', 'xchain-decoder'], ['update', 'xchain-explorer'], ['install', 'xchain-hub', 'develop']]) {
             const deps = await run(argv)
             expect(deps.resolveNoRefInstallTarget.called, argv.join(' ')).to.equal(false)
             expect(deps.preCheck.firstCall.args, argv.join(' ')).to.have.length(4)

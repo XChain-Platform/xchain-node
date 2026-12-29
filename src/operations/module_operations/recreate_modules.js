@@ -11,6 +11,8 @@
  **********************************************************************/
 'use strict'
 
+const { rebuildService } = require('../../services/hub_service/push_refusal.js')
+
 let DB_MODULE_NAME, HUB_MODULE_NAME, NODE_MODULE_NAME, XChainService, databaseService, db, getDockerContainerImageName, moduleService, probeContainerPresenceByName, statusChanged
 let RECREATE_UNSUPPORTED_MODULES
 
@@ -45,8 +47,10 @@ async function recreateModules(servicesList) {
     let touchedHubModule = false
     for (const { module: nextModule, coin: nextCoin, network: nextNetwork, containerId } of targets) {
         try {
-            await buildAndUp(nextModule, nextCoin, nextNetwork, containerId, false, null,
-                { reuseImage: true, deferStatusPush: true })
+            await rebuildService({ module: nextModule, coin: nextCoin, network: nextNetwork },
+                () => db.getModuleContainer(HUB_MODULE_NAME, '', ''),
+                () => buildAndUp(nextModule, nextCoin, nextNetwork, containerId, false, null,
+                    { reuseImage: true, deferStatusPush: true }))
         } catch (err) {
             // Continue the sweep and report all failures together.
             const why = (err && err.message) ? err.message : String(err)

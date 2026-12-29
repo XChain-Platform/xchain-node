@@ -13,18 +13,15 @@ const { getDefaultConfig, getModuleDatabaseName } = require('./config_service')
 const { getDatabaseContainerId, getExternalDbConfig, askMariadbRootPassword } = require('./database_service')
 const { stopContainer, startContainer, getContainerStopSettings } = require('./docker_service')
 const { stopModuleContainer } = require('./stop_budget_service')
+const { assertContainerHasHubSource } = require('./mainnet_hub_source')
 const { confirmDestructiveReset } = require('../operations/module_operations/repo_refs')
 const { configuredDatabaseName } = require('../utils/module_database_name')
 const { assertSafeDbIdentifier } = require('../utils/sql_safety')
 const { dockerMariadbArgs, mariadbEnv } = require('../utils/docker_mariadb')
 const { getLogger } = require('../observability/logger')
 const {
-    dropRestoreDatabaseSql,
-    createRestoreDatabaseSql,
-    grantRestoreDatabaseSql,
-    flushRestorePrivilegesSql,
-    restoreTableCountSql,
-    restoreBlockSummarySql
+    dropRestoreDatabaseSql, createRestoreDatabaseSql, grantRestoreDatabaseSql,
+    flushRestorePrivilegesSql, restoreTableCountSql, restoreBlockSummarySql
 } = require('../db/dump_restore')
 const { PING_SQL } = require('../db/connectivity')
 
@@ -37,7 +34,7 @@ function defaultDependencies() {
         fs, path, zlib, spawn, pipeline, Writable, config, db,
         getDefaultConfig, getModuleDatabaseName, getDatabaseContainerId, getExternalDbConfig,
         askMariadbRootPassword, dockerMariadbArgs,
-        stopContainer, startContainer, getContainerStopSettings, stopModuleContainer,
+        stopContainer, startContainer, getContainerStopSettings, stopModuleContainer, assertContainerHasHubSource,
         confirmDestructiveReset, configuredDatabaseName, assertSafeDbIdentifier, mariadbEnv,
         logger: getLogger()
     }
@@ -189,6 +186,8 @@ async function preflight(service, chain, network, options, deps) {
         if (!rootPassword) throw new Error('restore-dump: no MariaDB root password is available; nothing was stopped or changed')
     }
     const serviceContainerId = await deps.db.getModuleContainerStrict(service, chain, network)
+    // The restore starts this container again, so it is checked while nothing is stopped or dropped.
+    await deps.assertContainerHasHubSource({ module: service, coin: chain, network }, serviceContainerId)
     const context = { databaseContainerId, databaseName, databaseUser, external, filePath, rootPassword, serviceContainerId }
     await probeRootAccess(context, deps)
     return context

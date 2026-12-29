@@ -47,9 +47,14 @@ async function readContainerEnv(container, deps = {}) {
     } catch {
         return null
     }
-    if (!Array.isArray(parsed)) return null
+    return envFromList(parsed)
+}
+
+// Docker's list of NAME=value entries as a plain object, or null when it is no list.
+function envFromList(entries) {
+    if (!Array.isArray(entries)) return null
     const env = {}
-    for (const entry of parsed) {
+    for (const entry of entries) {
         const eqIndex = String(entry).indexOf('=')
         if (eqIndex <= 0) continue
         env[String(entry).substring(0, eqIndex)] = String(entry).substring(eqIndex + 1)
@@ -103,4 +108,4 @@ function neverCarryNames(module, network) {
     return ['SHUTDOWN_TIMEOUT_MS', 'HUB_ALLOW_UNAUTHENTICATED', 'HUB_API_KEY_PREVIOUS', ...originIndexerNeverCarry(module, network)]
 }
 
-module.exports = { readContainerEnv, carryContainerEnv, carryContainerEnvWithProvenance, neverCarryNames }
+module.exports = { readContainerEnv, envFromList, carryContainerEnv, carryContainerEnvWithProvenance, neverCarryNames }

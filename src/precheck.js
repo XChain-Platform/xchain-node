@@ -18,7 +18,7 @@
 const fs = require('fs')
 
 const { dataDir, moduleDir, tmpDir, containersFilesDir,
-        EXTERNAL_DB, hostEnv } = require('./config')
+        EXTERNAL_DB, HUB_MODULE_NAME, hostEnv } = require('./config')
 const { db, isVerbose }                = require('./state')
 const { redactSecrets }                = require('./utils/helpers')
 const { checkDockerInstalledAndReachable, createDockerNetwork, checkContainerdDataRootRelocation, checkMemoryLimitSupport } = require('./services/docker_service')
@@ -30,6 +30,7 @@ const { installHubModule, updateHub, isHubAnswering } = require('./services/hub_
 const { updateExplorer }               = require('./services/explorer_service')
 const { buildDatabaseModule, ensureXchainNodeAccess, getDatabaseHostPort, getExternalDbConfig } = require('./services/database_service')
 const { scanAndRegisterModules }       = require('./services/discovery_service')
+const { expectHubReplacement, pushBeforeReplacement, tolerateHubRefusal } = require('./services/hub_service/push_refusal')
 
 function createDirectories() {
     if (!fs.existsSync(dataDir))             fs.mkdirSync(dataDir)
@@ -228,7 +229,21 @@ async function installHubAtRef(moduleRef, installTarget = null) {
     }
 }
 
-async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOptional = false, skipHubInstall = false) {
+// Push to the hub, then to the explorer whatever the hub said. Returns the first error, or null.
+async function pushToBoth(skipHubPush) {
+    let hubErr = null, explorerErr = null
+    try { await pushBeforeReplacement(() => updateHub({ skipConfigPush: skipHubPush })) } catch (err) { hubErr = err }
+    try { await updateExplorer() } catch (err) { explorerErr = err }
+    if (hubErr && !skipHubPush && tolerateHubRefusal(hubErr, redactSecrets)) {
+        // The refused push cut updateHub short, so attach the shared containers now.
+        hubErr = null
+        try { await updateHub({ skipConfigPush: true }) } catch (err) { hubErr = err }
+    }
+    return hubErr || explorerErr
+}
+
+async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub,
+    { hubPushOptional = false, skipHubInstall = false, replacesHub = false } = {}) {
     // Only push local config to the hub/explorer for state-changing commands.
     // Read-only commands (ps, tail, logs, …) pass syncHubConfig=false to skip
     // this step. The updateconfig round-trip can be slow on multi-coin nodes and
@@ -254,9 +269,10 @@ async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOpti
         const hubAnswering = await hubAnswersNow()
         const skipHubPush  = !hubAnswering && (repairsHub || skipHubInstall)
 
-        let firstErr = null
-        try { await updateHub({ skipConfigPush: skipHubPush }) } catch (err) { firstErr = err }
-        try { await updateExplorer() } catch (err) { if (!firstErr) firstErr = err }
+        // Only a registered hub can be replaced; its new copy may refuse too.
+        expectHubReplacement(replacesHub ? await db.getModuleContainerStrict(HUB_MODULE_NAME, "", "").catch(() => null) : null)
+
+        const firstErr = await pushToBoth(skipHubPush)
 
         if (skipHubPush) {
             console.log("Warning: the xchain-hub is not answering, so its config push was skipped. " +
@@ -294,10 +310,13 @@ async function pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOpti
 // removes the hub container (cli.js commandRepairsHub decides). It only ever
 // relaxes the config push below, and only while the hub is not answering.
 //
+// `replacesHub` says this run rebuilds or recreates the hub container, so a hub that cannot
+// get the settings agreed does not stop it.
+//
 // `localOnly` stops after the docker and directory checks, for a reset aimed at a stack this CLI did not install
 // (`reset --db-container`): no bundled DB provisioning, no module scan, no hub install, no hub or explorer push.
 async function preCheck(checkVersions = false, syncHubConfig = true, moduleRef = null, repairsHub = false,
-    { localOnly = false, hubPushOptional = false, skipHubInstall = false, installTarget = null } = {}) {
+    { localOnly = false, hubPushOptional = false, skipHubInstall = false, installTarget = null, replacesHub = false } = {}) {
     await requireDocker()
     await warnIfContainerdStoreOnRoot()
     await warnIfMemoryLimitsUnsupported()
@@ -336,7 +355,7 @@ async function preCheck(checkVersions = false, syncHubConfig = true, moduleRef =
     // provisioning step so it cannot undo an operator's deliberate hub stop.
     if (syncHubConfig && !skipHubInstall) await installHubAtRef(moduleRef, installTarget)
 
-    await pushConfigToHubAndExplorer(syncHubConfig, repairsHub, hubPushOptional, skipHubInstall)
+    await pushConfigToHubAndExplorer(syncHubConfig, repairsHub, { hubPushOptional, skipHubInstall, replacesHub })
 
     return true
 }

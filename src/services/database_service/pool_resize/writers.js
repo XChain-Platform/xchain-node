@@ -5,6 +5,8 @@
 
 // Stop and start the database's writers in their dependency order.
 
+const { assertInspectedHubSource } = require('../../mainnet_hub_source')
+
 // Writers start in this order and stop in the reverse of it.
 const START_ORDER = [/-hub$/, /xchain-sync$/, /xchain-decoder$/, /xchain-indexer$/]
 // 143 is SIGTERM's default action, which is how a service with no drain of its own stops.
@@ -29,13 +31,15 @@ async function startWriters(run) {
             let container = await run.engine.inspect(writer.id)
             if (!container) throw new Error('container does not exist')
             if (!container.State.Running) {
+                assertInspectedHubSource(writer.name, container.Config.Env, false)
                 await run.engine.start(writer.id)
                 run.log('Started ' + writer.name)
                 container = await run.engine.inspect(writer.id)
             }
             if (!container.State.Running || container.State.Restarting) throw new Error('container is not running')
         } catch (err) {
-            run.log(`MANUAL: ${writer.name} did not start (${err.message}); run: docker start ${writer.name}`)
+            run.log(`MANUAL: ${writer.name} did not start (${err.message})` +
+                (/^MAINNET_HUB_SOURCE/.test(err.code) ? '' : `; run: docker start ${writer.name}`))
             complete = false
         }
     }

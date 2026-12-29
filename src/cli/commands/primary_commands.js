@@ -1,6 +1,15 @@
 /* Copyright © 2025-2026 Dankest, LLC; SPDX-License-Identifier: AGPL-3.0-or-later */
 'use strict'
 
+const { reportUnacceptedSettings } = require('../../services/hub_service/push_refusal')
+const { db } = require('../../state')
+const { HUB_MODULE_NAME } = require('../../config')
+
+// True when a hub this run replaced, or meant to, still has not accepted the settings.
+function settingsUnaccepted() {
+    return reportUnacceptedSettings(() => db.getModuleContainer(HUB_MODULE_NAME, '', ''))
+}
+
 function registerInstall(program, deps) {
     const { filterCommandParameters, resolveArgs, installModules, syncSharedServicesAfterInstall, config } = deps
     program
@@ -80,14 +89,13 @@ function registerUpdate(program, deps) {
                 outcome = await updateModules(serviceList, resolved.branch, { all: resolved.service === 'all' })
             } catch (err) {
                 console.error('update failed: ' + redactSecrets(err && err.message ? err.message : err))
+                await settingsUnaccepted()
                 return process.exit(1)
             }
             const failure = outcome && updateFailureMessage(outcome, redactSecrets)
-            if (failure) {
-                console.error(failure)
-                return process.exit(1)
-            }
-            return process.exit(0)
+            if (failure) console.error(failure)
+            const unaccepted = await settingsUnaccepted()
+            return process.exit(failure || unaccepted ? 1 : 0)
         })
 }
 
@@ -115,15 +123,19 @@ function registerRecreate(program, deps) {
                 outcome = await recreateModules(serviceList)
             } catch (err) {
                 console.error('recreate failed: ' + redactSecrets(err && err.message ? err.message : err))
+                await settingsUnaccepted()
                 return process.exit(1)
             }
             const failure = recreateFailureMessage(outcome)
             if (failure) {
                 console.error(failure)
+                await settingsUnaccepted()
                 return process.exit(1)
             }
-            await getStatus(null, null, true)
-            return process.exit(0)
+            let unaccepted = false
+            // A failed status listing must not take the warning with it.
+            try { await getStatus(null, null, true) } finally { unaccepted = await settingsUnaccepted() }
+            return process.exit(unaccepted ? 1 : 0)
         })
 }
 

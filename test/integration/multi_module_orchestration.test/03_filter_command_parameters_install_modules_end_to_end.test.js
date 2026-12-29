@@ -53,7 +53,12 @@ multiModuleSuite('filterCommandParameters -> installModules end-to-end', functio
             }
         })
 
-        await moduleOps.installModules(serviceList)
+        // A mainnet indexer installs only with a source of hub records named.
+        const savedSeeds = process.env.HUB_SEED_URLS
+        process.env.HUB_SEED_URLS = 'http://records.invalid'
+        try { await moduleOps.installModules(serviceList) } finally {
+            if (savedSeeds === undefined) delete process.env.HUB_SEED_URLS; else process.env.HUB_SEED_URLS = savedSeeds
+        }
 
         expect(networkCreated).to.be.true
         expect(databaseCreated).to.be.true

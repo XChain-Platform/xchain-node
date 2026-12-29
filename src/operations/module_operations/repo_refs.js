@@ -11,10 +11,12 @@
  **********************************************************************/
 'use strict'
 
-let NODE_MODULE_NAME, db, fs, getContainerBindMounts, getDockerContainerImageName, readline, startContainer, DEFAULT_MODULE_BRANCH, XChainService, dataDir, installModule, installTargetService, path, releaseManifestService, removeContainer, saveContainerLogs, waitContainer
+const { assertContainerHasHubSource } = require('../../services/mainnet_hub_source')
+
+let NODE_MODULE_NAME, db, fs, getContainerBindMounts, getDockerContainerImageName, readline, startContainer, DEFAULT_MODULE_BRANCH, XChainService, dataDir, installModule, installTargetService, path, releaseManifestService, removeContainer, saveContainerLogs, waitContainer, execFileAsync
 
 function configure(dependencies) {
-    ({ NODE_MODULE_NAME, db, fs, getContainerBindMounts, getDockerContainerImageName, readline, startContainer, DEFAULT_MODULE_BRANCH, XChainService, dataDir, installModule, installTargetService, path, releaseManifestService, removeContainer, saveContainerLogs, waitContainer } = dependencies)
+    ({ NODE_MODULE_NAME, db, fs, getContainerBindMounts, getDockerContainerImageName, readline, startContainer, DEFAULT_MODULE_BRANCH, XChainService, dataDir, installModule, installTargetService, path, releaseManifestService, removeContainer, saveContainerLogs, waitContainer, execFileAsync } = dependencies)
 }
 
 // Resolve the operator's single ref slot into an install target and publish it
@@ -140,8 +142,10 @@ async function restartStoppedModules(modules, coin, network,
             const containerId = typeof target === 'string'
                 ? await findContainer(module, coin, network) : target.containerId
             if (!containerId) continue
+            await assertContainerHasHubSource({ module, coin, network }, containerId, { execFileAsync })
             await startContainer(containerId)
-        } catch {
+        } catch (err) {
+            console.warn(`  ${module} was not started again: ${failureReason(err)}`)
             failed.push(module)
         }
     }

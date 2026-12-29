@@ -16,6 +16,7 @@
  ********************************************************************/
 
 const config = require('../config')
+const { HUB_MODULE_NAME } = config
 const { resolveArgs } = require('../services/config_service')
 const { validateTarget } = require('../services/dump_restore_service')
 const { resolveNoRefInstallTarget: defaultResolveNoRefInstallTarget } = require('../services/install_target_service')
@@ -102,7 +103,21 @@ function preCheckOptionsFor(commandName, actionCommand) {
     if (updatesAPipelineService(commandName, actionCommand)) return [{ hubPushOptional: true }]
     // reset hub-checkpoints is the repair for a federation that cannot commit, so that hub's refusal must not block it.
     if (commandName === 'reset' && (actionCommand.args || [])[0] === 'hub-checkpoints') return [{ hubPushOptional: true }]
+    if (replacesHubContainer(commandName, actionCommand)) return [{ replacesHub: true }]
     return []
+}
+
+// True when this run itself puts a new hub container in place: `update` of the hub or of
+// all, and `recreate` of the hub. A restart or an install of an installed hub keeps it.
+function replacesHubContainer(commandName, actionCommand) {
+    if (commandName !== 'update' && commandName !== 'recreate') return false
+    try {
+        const resolved = resolveArgs((actionCommand && actionCommand.args) || [],
+            { expectBranch: commandName === 'update', defaultBranch: null })
+        return resolved.service === HUB_MODULE_NAME || (commandName === 'update' && resolved.service === 'all')
+    } catch {
+        return false
+    }
 }
 
 // An `update` of the decoder or indexer gets the same allowance as autoheal.

@@ -90,7 +90,7 @@ class FakeDocker {
         // Stops the daemon is still carrying out for a command that is gone.
         this.stopping = new Set()
         this.containers = [behavior.database || databaseContainer(),
-            client('xchain-node-bitcoin-mainnet-xchain-indexer', '172.18.0.10'),
+            client('xchain-node-bitcoin-mainnet-xchain-indexer', '172.18.0.10', ['DECODER_DB_HOST=mariadb', 'HUB_SEED_URLS=http://records.invalid']),
             client('custom-service-hub', '172.18.0.11', ['HUB_DB_HOST=mariadb']),
             client('xchain-node-bitcoin-mainnet-xchain-utxo-tracker', '172.18.0.12', COIN_DB_ENV),
             client('xchain-node-bitcoin-mainnet-xchain-encoder', '172.18.0.14', COIN_DB_ENV),

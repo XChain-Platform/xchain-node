@@ -299,8 +299,8 @@ function declareKeylessHubAccess(defaultValues) {
     if (network === Network.MAINNET || deploymentHubNetworks.has(Network.MAINNET)) {
         warnHubConfigOnce("HUB_KEYLESS_MAINNET",
             "WARNING: HUB_API_KEY is not set for a mainnet hub, so keyless access was not declared. " +
-            "The hub will refuse to boot until HUB_API_KEY is set in the host env, or the operator " +
-            "explicitly exports HUB_ALLOW_UNAUTHENTICATED=true for a truly private hub.")
+            "A plain mainnet hub, one with no validator state, gets a generated key when it is deployed. Any " +
+            "other hub refuses to boot until HUB_API_KEY is set in the host env.")
         return
     }
     defaultValues["HUB_ALLOW_UNAUTHENTICATED"] = "true"
