@@ -43,6 +43,9 @@ let {
 const { parsePortSpec } = require('./docker_args')
 let { attachCrossChainNetworks, verifyContainerMemoryLimit, logDockerCreateWarnings } = require('./container_networks')
 const { carryContainerEnvWithProvenance, neverCarryNames } = require('./carry_container_env')
+const { supplyMainnetSettings } = require('./mainnet_settings')
+const { assertNoLegacyDbNameCollision } = require('./legacy_db_name')
+const { assertDeployHasHubSource } = require('../mainnet_hub_source')
 const { buildContainerRunArgs } = require('./container_run_args')
 const { getLogger } = require('../../observability/logger');
 let logger = getLogger();
@@ -60,21 +63,8 @@ function configureDependencies(dependencies) {
         logDockerCreateWarnings, logger
     } = dependencies)
 }
-// Decoder/indexer DB names carry no NODE_PREFIX. On an external MariaDB a non-default-prefix
-// stack still on the unprefixed default name would share the default stack's data; refuse early.
-function assertNoLegacyDbNameCollision(module, coin, network, environmentVariables) {
-    const key = { 'xchain-decoder': 'DECODER_DB_NAME', 'xchain-indexer': 'INDEXER_DB_NAME' }[module]
-    if (!key || !config.EXTERNAL_DB || config.NODE_PREFIX === config.DEFAULT_NODE_PREFIX) return
-    if (!coin || !network || config.CoinTickerSymbol[coin] === undefined) return
-    const cap = (str) => str.charAt(0).toUpperCase() + str.slice(1)
-    const legacy = ['XChain', config.CoinTickerSymbol[coin], cap(network), cap(module.slice(7))].join(config.DB_SEP)
-    if (environmentVariables[key] !== legacy) return
-    throw new Error(`${key}=${legacy} is the unprefixed default database name, but NODE_PREFIX is "${config.NODE_PREFIX}" ` +
-        `and the database is external, so this stack would share it with the default "${config.DEFAULT_NODE_PREFIX}" stack. ` +
-        `Set ${key} to a name unique to this stack.`)
-}
 async function assertDeploymentReady(module, coin, network, environmentVariables, dir, onlyExecution, deploy = {}) {
-    assertNoLegacyDbNameCollision(module, coin, network, environmentVariables)
+    assertNoLegacyDbNameCollision(config, module, coin, network, environmentVariables)
     // Go-live pre-flight: warns pre-launch, refuses a mainnet write-surface
     // deploy with un-armed settings once XCHAIN_NODE_GO_LIVE=1.
     const { assertGoLiveReady } = goLiveGate
@@ -87,6 +77,9 @@ async function assertDeploymentReady(module, coin, network, environmentVariables
     if (!onlyExecution) {
         const { assertDogeReadWired } = rollcallWiring
         assertDogeReadWired(module, coin, network, environmentVariables)
+        // The hub of a node that is no validator starts without the records only validators
+        // sign, and an indexer following it reports healthy with wrong results.
+        await assertDeployHasHubSource({ module, coin, network }, environmentVariables, deploy.containers || [], { execFileAsync })
     }
     // Hub consensus-shaped settings (HUB_NETWORK, ORACLE_MIN_SUBMISSIONS,
     // XCHAIN_PRICE_INDEXER_DB_*, and on regtest the round cadence, the two
@@ -368,10 +361,12 @@ async function buildAndUp(module, coin, network, overwriteContainerId = null, on
     const carried = await carryContainerEnvWithProvenance(environmentVariables,
         { reuseImage, overwriteContainerId, containerName: containerPrefix, neverCarry: neverCarryNames(module, network) },
         { execFileAsync, dropList: config.RECREATE_DROP_ENV.XCHAIN_NODE_RECREATE_DROP_ENV })
-    environmentVariables = carried.env
+    environmentVariables = await supplyMainnetSettings(module, coin, network, environmentVariables, carried, containerPrefix,
+        { HUB_MODULE_NAME, config, db, execFileAsync, stopModuleContainer, stopContainerByName, getContainerStopSettings })
     if (carried.droppedKeys.length) logger.info(`recreate: not carrying env names: ${carried.droppedKeys.join(', ')}`)
     if (carried.unknownDropKeys.length) logger.warn(`recreate: requested env names were not present: ${carried.unknownDropKeys.join(', ')}`)
-    await assertDeploymentReady(module, coin, network, environmentVariables, dir, onlyExecution, carried)
+    await assertDeploymentReady(module, coin, network, environmentVariables, dir, onlyExecution,
+        { ...carried, containers: [overwriteContainerId, containerPrefix] })
     await stageBundledLibraries(module, dir, reuseImage)
     const dockerOptions = resolveDockerOptions(module, environmentVariables, coin, network)
     ;({ coin, network } = dockerOptions)

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.14] - 2026-12-30
+
+### Added
+
+- Mainnet indexers need a complete source of hub records, named in HUB_SEED_URLS, unless the node is a mainnet validator.
+
+### Fixed
+
+- A plain mainnet hub now starts with a generated API key and a capability file with every duty off.
+- Installing again repairs a plain mainnet hub that was created without those settings.
+- Litecoin and Dogecoin mainnet indexers receive the checkpoint validator list unless the operator sets one.
+- Recreating a mainnet indexer keeps its HUB_SEED_URLS and no longer carries over a HUB_API_URL the configuration does not name.
+- Every command that starts a mainnet indexer checks its hub source first.
+- An address of the node itself, or a value that is no address, does not count as a hub source.
+- A refused update leaves a running indexer in place, says not to trust its results and names the command that stops it.
+- `update xchain-hub`, `update all` and `recreate xchain-hub` continue with a warning when the hub they replace cannot get the node settings agreed.
+- Linking the CLI with npm no longer changes a tracked file, which made the next update refuse.
+
 ## [1.0.13] - 2026-12-28
 
 ### Fixed

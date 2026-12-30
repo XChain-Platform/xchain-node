@@ -44,6 +44,7 @@ const {
 const {
     updateHubOrExplorer, configureUpdateHubOrExplorer
 } = require('./hub_service/update_hub_or_explorer.js')
+const { lacksPlainMainnetSettings } = require('./hub_service/plain_mainnet_hub.js')
 configureUpdateHubOrExplorer({
     HUB_MODULE_NAME, EXPLORER_MODULE_NAME, EXTERNAL_DB, XChainService,
     db, getLastStatus, isStatusUpdated, sleep, redactSecrets, getDefaultConfig,
@@ -203,6 +204,18 @@ async function useInstalledHub(hubConnector) {
     return true
 }
 
+// A plain mainnet hub from an older xchain-node was created without a key or capability
+// file and exits at every start. Recreate it from the image it already has, so running
+// the same install again brings it up. Returns false when that is not what is wrong.
+async function repairPlainMainnetHub(defaultConfig, hubConnector) {
+    const containerEnv = await readContainerEnv(getDockerContainerImageName(HUB_MODULE_NAME, "", ""))
+    if (!lacksPlainMainnetSettings(defaultConfig, containerEnv)) return false
+    logger.info("The xchain-hub container was created without the settings a mainnet hub needs to start. Recreating it...")
+    await buildAndUp(HUB_MODULE_NAME, null, null, null, false, null, { reuseImage: true })
+    await getStatus(null, null, false)
+    return waitForHub(hubConnector)
+}
+
 // `branch` is the ref the invoking command named, threaded down from preCheck,
 // or null for every command that names none (which is most of them, and their
 // behaviour is unchanged).
@@ -221,6 +234,8 @@ async function installHubModule(branch = null, preResolvedTarget = null) {
 
     const pingHub = await hubConnector.ping()
     if (pingHub) return true
+
+    if (await repairPlainMainnetHub(defaultConfig, hubConnector)) return true
 
     if (await useInstalledHub(hubConnector)) return true
 
@@ -285,6 +300,10 @@ async function installHubFromResolvedRef(branch, defaultConfig, hubConnector) {
     logger.info("Installing xchain-hub module...")
     await buildAndUp(HUB_MODULE_NAME, null, null)
     await getStatus(null, null, false)
+    return waitForHub(hubConnector)
+}
+
+async function waitForHub(hubConnector) {
     logger.info("Waiting for the xchain-hub to respond")
 
     let tries = 10

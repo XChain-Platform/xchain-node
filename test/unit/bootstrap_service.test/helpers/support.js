@@ -287,7 +287,10 @@ function makeExecFileCallback(stubs) {
     // To make promisify work transparently we wrap the stub in a callback form.
     return function(cmd, args, ...rest) {
         const cb = typeof rest[rest.length - 1] === 'function' ? rest[rest.length - 1] : null
-        const promise = stubs.execFile(cmd, args)
+        // The env of a container: by default an indexer with a complete hub source.
+        const promise = args.includes('{{json .Config.Env}}')
+            ? Promise.resolve({ stdout: JSON.stringify(stubs.containerEnv || ['HUB_SEED_URLS=http://records.invalid']) })
+            : stubs.execFile(cmd, args)
         if (cb) {
             promise.then(r => cb(null, r || { stdout: '', stderr: '' })).catch(e => cb(e))
         }

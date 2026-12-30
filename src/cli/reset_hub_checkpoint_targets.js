@@ -9,6 +9,13 @@ const {
     commandOutput, dockerName, safeDatabaseName, tablePresent
 } = require('./reset_hub_checkpoint_database')
 const { prepareHubStateStorage } = require('./reset_hub_validator_state')
+const { assertInspectedHubSource } = require('../services/mainnet_hub_source')
+
+const DOWN_STATES = new Set(['created', 'dead', 'exited'])
+
+function live(container) {
+    return !DOWN_STATES.has(String(container.State || '').toLowerCase())
+}
 
 function escapeRegExp(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -99,6 +106,8 @@ async function prepareMirrorDatabases(stack, deps) {
     const candidates = new Set()
     for (const mirror of stack.mirrors.filter(item => dockerName(item).endsWith('-xchain-indexer'))) {
         const env = await containerEnvironment(mirror, deps)
+        // The reset stops a live indexer and starts it again, so check it while nothing is stopped or dropped.
+        if (live(mirror)) assertInspectedHubSource(dockerName(mirror), Object.entries(env).map(pair => pair.join('=')), true)
         const database = safeDatabaseName(env.INDEXER_DB_NAME, `${dockerName(mirror)} INDEXER_DB_NAME`)
         candidates.add(database)
         candidates.add(safeDatabaseName(database + '_HubMirror', `${dockerName(mirror)} HubMirror`))
@@ -148,6 +157,7 @@ function checkpointPlan(stacks, tables) {
 }
 
 module.exports = {
+    live,
     checkpointPlan,
     parseContainerList,
     parseMirrorChains,

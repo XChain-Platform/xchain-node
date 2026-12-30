@@ -149,7 +149,7 @@ describe('CLI dispatch: autoheal tells preCheck its hub push is optional @regres
 
     it('does not pass it for another command', async function () {
         const deps = await run(['update', 'xchain-hub'])
-        expect(deps.preCheck.firstCall.args[4]).to.equal(undefined)
+        expect(deps.preCheck.firstCall.args[4]).to.deep.equal({ replacesHub: true })
     })
 })
 
@@ -169,10 +169,8 @@ describe('CLI dispatch: an update of the indexer or decoder survives a hub that 
         }
     })
 
-    it('does not pass it for update all, another service, or an argument shape resolveArgs refuses', async function () {
+    it('does not pass it for another service, or an argument shape resolveArgs refuses', async function () {
         for (const argv of [
-            ['update', 'develop'],
-            ['update', 'all', 'regtest', 'develop'],
             ['update', 'xchain-explorer', 'develop'],
             ['update', 'xchain-encoder', 'bitcoin', 'regtest'],
             ['update', 'xchain-node']

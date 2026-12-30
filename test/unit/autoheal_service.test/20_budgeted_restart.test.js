@@ -36,6 +36,7 @@ function logEntry(agoMs, exitCode) {
 // Continuously unhealthy for ~10 minutes (well past the 2min default grace).
 function unhealthyPastGrace() {
     return {
+        Config: { Env: ['HUB_SEED_URLS=http://records.invalid'] },
         State: {
             Status: 'running',
             Health: {

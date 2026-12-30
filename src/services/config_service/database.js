@@ -78,16 +78,23 @@ function defaultHubUrls(network) {
     return DEFAULT_HUB_ENDPOINTS[normalized].map(endpoint => 'http://' + endpoint)
 }
 
+const HUB_URL_FORMAT = 'https://hub.example.com or http://hub.example.com:10000, with no path, user name or password'
+
+// Without the parser's own error, which holds the whole address and with it any login written in it.
+function invalidHubUrl() {
+    return new Error('Invalid hub URL in HUB_API_URL or HUB_SEED_URLS; expected an address such as ' + HUB_URL_FORMAT)
+}
+
 function normalizeHubUrl(address) {
     let parsed
     try {
         parsed = new URL(typeof address === 'string' ? address.trim() : '')
-    } catch (err) {
-        throw new Error('Invalid hub URL in HUB_API_URL or HUB_SEED_URLS')
+    } catch {
+        throw invalidHubUrl()
     }
     if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname ||
         parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
-        throw new Error('Invalid hub URL in HUB_API_URL or HUB_SEED_URLS')
+        throw invalidHubUrl()
     }
     return parsed.origin
 }
@@ -138,5 +145,6 @@ function applyExternalDatabase(defaultConfig, externalConfig) {
 
 module.exports = {
     configure, dbPasswordCanRotate, getOrCreateHubDbPass, generateDatabaseCredentials,
-    setIndexerHubPassword, validateHubApiSelection, mergeDefaults, applyExternalDatabase
+    setIndexerHubPassword, validateHubApiSelection, mergeDefaults, applyExternalDatabase,
+    HUB_URL_FORMAT, normalizeHubUrl, defaultHubUrls
 }

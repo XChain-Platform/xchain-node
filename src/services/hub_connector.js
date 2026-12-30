@@ -22,6 +22,7 @@ const axios = require('axios');
 const config = require('../config');
 const util = require('node:util');
 const { getLogger } = require('../observability/logger');
+const { HUB_REFUSAL_PREFIX } = require('./hub_service/push_refusal');
 const logger = getLogger();
 
 function rpcErrorExcerpt(data) {
@@ -185,7 +186,7 @@ class HubConnector {
         if(result && typeof result === 'object' && result.error){
             const e = result.error;
             const text = typeof e === 'string' ? e : (e && e.message) || JSON.stringify(e);
-            this.recordFailure('hub refused config push → ' + text);
+            this.recordFailure(HUB_REFUSAL_PREFIX + text);
             return false;
         }
         if(result && typeof result === 'object' && result.status === 'success') return true;

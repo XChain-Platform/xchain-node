@@ -27,7 +27,7 @@ function recreateRunEnv(network, liveEnv, configured) {
         else cb(null, 'image-id\n')
     })
     const configService = makeConfigServiceStub()
-    configService.getDefaultConfig = async () => ({ NETWORK: 'dogecoin-' + network, ...configured })
+    configService.getDefaultConfig = async () => ({ NETWORK: 'dogecoin-' + network, HUB_SEED_URLS: 'default', ...configured })
     const ms = loadModuleService(stubs, undefined, { './config_service': configService })
     return ms.buildAndUp('xchain-indexer', 'dogecoin', network, 'old-container-id', false, null, { reuseImage: true })
         .then(() => seen.find(call => call.args[0] === 'run'))

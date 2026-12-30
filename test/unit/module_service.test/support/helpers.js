@@ -126,7 +126,9 @@ function makeConfigServiceStub(constantsOverride) {
             // A BTC mainnet indexer deploys only with its DOGE read wired (the
             // ROLLCALL wiring guard refuses one without it); the buildAndUp
             // suites here exercise the deploy, not the refusal.
-            'DOGE_INDEXER_API_URL': 'http://xchain-node-dogecoin-mainnet-xchain-indexer:3004'
+            'DOGE_INDEXER_API_URL': 'http://xchain-node-dogecoin-mainnet-xchain-indexer:3004',
+            // Likewise a mainnet indexer with no complete source of hub records is refused.
+            'HUB_SEED_URLS': 'default'
         })
     }
 }

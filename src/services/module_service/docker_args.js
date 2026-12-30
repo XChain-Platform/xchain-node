@@ -34,6 +34,7 @@ const requiredGetPublishedHostPorts = getPublishedHostPorts
 const requiredGetAllBoundHostPorts = getAllBoundHostPorts
 let config = require('../../config');
 let validatorService = require('../validator_service')
+const { getPlainCapabilityMountDir, PLAIN_CAPS_CONTAINER_DIR } = require('../hub_service/plain_mainnet_hub')
 const { getLogger } = require('../../observability/logger');
 let logger = getLogger();
 
@@ -150,6 +151,32 @@ function bindPublishedPortToLoopback(portArgs, hostPort, containerPort) {
     bindPublishedPortToHost(portArgs, hostPort, containerPort, '127.0.0.1', 'Hub API port')
 }
 
+function appendCapabilityVolume(volumeArgs, environmentVariables) {
+    // Validator mode: mount the capability config (read-only) so the
+    // hub's HUB_CAPABILITY_CONFIG path resolves inside the container.
+    // No-op for a standalone hub (no validator configured).
+    //
+    // The DIRECTORY holding capabilities.json is what gets mounted, not
+    // the file. A single-file bind mount permanently breaks `docker cp`
+    // against this container - Docker recreates each mount destination
+    // as a directory during a copy, collides with the file and aborts
+    // with "mkdirat validator/capabilities.json: file exists" for EVERY
+    // path, not just the mounted one. ValidatorService keeps that
+    // directory holding nothing but the capability config, so the
+    // validator's signing.key never enters the container.
+    // A plain mainnet hub mounts its own directory by the same rule.
+    const plainCapsDir = getPlainCapabilityMountDir(environmentVariables)
+    if (plainCapsDir) {
+        volumeArgs.push('-v', `${plainCapsDir}:${PLAIN_CAPS_CONTAINER_DIR}:ro`)
+    } else if ('HUB_CAPABILITY_CONFIG' in environmentVariables) {
+        const { getCapabilityConfigMountDir, CAPS_CONTAINER_DIR } = validatorService
+        const capsHostDir = getCapabilityConfigMountDir()
+        if (capsHostDir) {
+            volumeArgs.push('-v', `${capsHostDir}:${CAPS_CONTAINER_DIR}:ro`)
+        }
+    }
+}
+
 function appendDockerVolumes(volumeArgs, docker, environmentVariables, coin, network) {
     for (const v of docker.volumes || []) {
         if (v.hostKey) {
@@ -162,25 +189,7 @@ function appendDockerVolumes(volumeArgs, docker, environmentVariables, coin, net
         } else if (v.hostFn === 'hubDataVolume') {
             volumeArgs.push('-v', `${getHubDataVolumeName()}:${v.container}`)
         } else if (v.type === 'hubCapabilityConfig') {
-            // Validator mode: mount the capability config (read-only) so the
-            // hub's HUB_CAPABILITY_CONFIG path resolves inside the container.
-            // No-op for a standalone hub (no validator configured).
-            //
-            // The DIRECTORY holding capabilities.json is what gets mounted, not
-            // the file. A single-file bind mount permanently breaks `docker cp`
-            // against this container - Docker recreates each mount destination
-            // as a directory during a copy, collides with the file and aborts
-            // with "mkdirat validator/capabilities.json: file exists" for EVERY
-            // path, not just the mounted one. ValidatorService keeps that
-            // directory holding nothing but the capability config, so the
-            // validator's signing.key never enters the container.
-            if ('HUB_CAPABILITY_CONFIG' in environmentVariables) {
-                const { getCapabilityConfigMountDir, CAPS_CONTAINER_DIR } = validatorService
-                const capsHostDir = getCapabilityConfigMountDir()
-                if (capsHostDir) {
-                    volumeArgs.push('-v', `${capsHostDir}:${CAPS_CONTAINER_DIR}:ro`)
-                }
-            }
+            appendCapabilityVolume(volumeArgs, environmentVariables)
         } else if (v.type === 'hubSignerDir') {
             // Operator signer for the on-chain DOGE publishers (PRICE v0 / ANCHOR).
             // The directory carries the operator's signer.js plus its own

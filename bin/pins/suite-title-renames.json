@@ -170,6 +170,9 @@
     "test/unit/module_operations.test/20_update_partial_outcome.test.js": "test/unit/module_operations.test/update/20_update_partial_outcome.test.js"
   },
   "titles": {
+    "test/unit/precheck.test/02_autoheal_proceeds_when_an_answering_hub_refuses_the_config_push.test.js": {
+      "CLI dispatch: an update of the indexer or decoder survives a hub that refuses its push @regression does not pass it for update all, another service, or an argument shape resolveArgs refuses": "CLI dispatch: an update of the indexer or decoder survives a hub that refuses its push @regression does not pass it for another service, or an argument shape resolveArgs refuses"
+    },
     "test/unit/config_service.test/hub_failover.test.js": {
       "ConfigService indexer hub failover environment removes an old per-coin pinned feed URL when host seed mode is set": "ConfigService indexer hub failover environment keeps a per-coin pinned feed URL when host seed mode includes it"
     },

@@ -313,6 +313,11 @@ class TestEnv {
         const base = (seed || 'a').repeat(64)
         return base.substring(0, 64)
     }
+
+    /** A child_process stand-in: every docker call answers with this JSON value, whether or not docker is installed. */
+    static dockerAnswering(value) {
+        return { execFile: (cmd, args, ...rest) => rest[rest.length - 1](null, JSON.stringify(value), '') }
+    }
 }
 
 module.exports = TestEnv
