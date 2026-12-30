@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.14] - 2026-12-30
+
 ### Added
 
 - Mainnet indexers need a complete source of hub records, named in HUB_SEED_URLS, unless the node is a mainnet validator.
