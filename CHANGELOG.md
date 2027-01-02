@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.15] - 2027-01-02
+
+### Changed
+
+- Installs and updates now bring indexer 1.0.14 and explorer 1.0.14, which carry the January start blocks.
+
 ## [1.0.14] - 2026-12-30
 
 ### Added
